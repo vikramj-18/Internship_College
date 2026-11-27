@@ -5,7 +5,9 @@
 .page-shell {
   display: grid;
   min-height: 100vh;
-  place-items: center;
+  justify-items: center;
+  align-content: start;
+  gap: 24px;
   padding: 56px 24px;
   background:
     radial-gradient(ellipse at 10% 12%, rgba(196, 220, 211, 0.38), transparent 34%),
@@ -19,6 +21,101 @@
   border-radius: 20px;
   background: #fff;
   box-shadow: 0 24px 70px rgba(34, 55, 45, 0.08);
+}
+
+.submissions-card {
+  width: min(100%, 1100px);
+  overflow: hidden;
+  border: 1px solid #e8ece8;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 18px 50px rgba(34, 55, 45, 0.06);
+}
+
+.submissions-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 24px 28px 20px;
+}
+
+.submissions-heading .eyebrow {
+  margin-bottom: 8px;
+}
+
+.submissions-heading h2 {
+  margin: 0;
+  color: #1d2b24;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 28px;
+  font-weight: 400;
+}
+
+.submission-count {
+  flex: 0 0 auto;
+  border-radius: 999px;
+  padding: 7px 11px;
+  background: #edf5f0;
+  color: #357456;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.storage-warning {
+  margin: 0 28px 18px;
+  color: #9a5b19;
+  font-size: 13px;
+}
+
+.empty-state {
+  margin: 0;
+  border-top: 1px solid #edf0ed;
+  padding: 24px 28px;
+  color: #818c84;
+  font-size: 14px;
+}
+
+.table-scroll {
+  overflow-x: auto;
+  border-top: 1px solid #e8ece8;
+}
+
+.submissions-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.submissions-table th,
+.submissions-table td {
+  min-width: 130px;
+  border-bottom: 1px solid #edf0ed;
+  padding: 15px 20px;
+  vertical-align: top;
+  font-size: 14px;
+}
+
+.submissions-table th {
+  background: #f7f9f7;
+  color: #35443b;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.submissions-table td {
+  color: #68746d;
+  line-height: 1.5;
+}
+
+.submissions-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.submissions-table .message-cell {
+  min-width: 220px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .form-intro {
@@ -180,6 +277,24 @@
   .contact-card {
     padding: 36px 22px 26px;
     border-radius: 14px;
+  }
+
+  .submissions-heading {
+    padding: 22px 20px 18px;
+  }
+
+  .empty-state {
+    padding: 20px;
+  }
+
+  .storage-warning {
+    margin-right: 20px;
+    margin-left: 20px;
+  }
+
+  .submissions-table th,
+  .submissions-table td {
+    padding: 13px 15px;
   }
 
   .form-intro {

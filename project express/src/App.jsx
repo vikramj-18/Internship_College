@@ -1,13 +1,65 @@
 import { useState } from 'react'
 import './App.css'
 
+const STORAGE_KEY = 'contact-form-submissions'
+const subjectLabels = {
+  general: 'General enquiry',
+  collaboration: 'Collaboration',
+  support: 'Support',
+  other: 'Other',
+}
+
+function loadSubmissions() {
+  try {
+    const savedSubmissions = window.localStorage.getItem(STORAGE_KEY)
+    const submissions = savedSubmissions ? JSON.parse(savedSubmissions) : []
+
+    if (!Array.isArray(submissions)) {
+      throw new Error('Saved submissions are not in the expected format.')
+    }
+
+    return { submissions, storageError: '' }
+  } catch (error) {
+    console.error('Could not load saved submissions.', error)
+    return {
+      submissions: [],
+      storageError: 'Saved entries could not be loaded from this browser.',
+    }
+  }
+}
+
 function App() {
-  const [submitted, setSubmitted] = useState(false)
+  const [savedData, setSavedData] = useState(loadSubmissions)
+  const [statusMessage, setStatusMessage] = useState('')
 
   function handleSubmit(event) {
     event.preventDefault()
-    setSubmitted(true)
-    event.currentTarget.reset()
+    const form = event.currentTarget
+    const formData = new FormData(form)
+    const newSubmission = {
+      id: `${Date.now()}-${savedData.submissions.length}`,
+      name: formData.get('name').trim(),
+      email: formData.get('email').trim(),
+      phone: formData.get('phone').trim(),
+      subject: formData.get('subject'),
+      message: formData.get('message').trim(),
+    }
+    const submissions = [...savedData.submissions, newSubmission]
+
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(submissions))
+      setSavedData({ submissions, storageError: '' })
+      setStatusMessage('Your submission was saved and added to the table.')
+    } catch (error) {
+      console.error('Could not save submission to this browser.', error)
+      setSavedData({
+        submissions,
+        storageError: 'This entry is only available until you leave this page.',
+      })
+      setStatusMessage('Your submission was added to the table for this session.')
+    }
+
+    form.reset()
   }
 
   return (
@@ -90,11 +142,57 @@ function App() {
             </button>
           </div>
           <p aria-live="polite" className="success-message" role="status">
-            {submitted
-              ? 'Thanks for reaching out! Message delivery is not connected yet.'
-              : ''}
+            {statusMessage}
           </p>
         </form>
+      </section>
+
+      <section className="submissions-card" aria-labelledby="submissions-title">
+        <div className="submissions-heading">
+          <div>
+            <p className="eyebrow">YOUR SUBMISSIONS</p>
+            <h2 id="submissions-title">Messages</h2>
+          </div>
+          <span className="submission-count">
+            {savedData.submissions.length}{' '}
+            {savedData.submissions.length === 1 ? 'entry' : 'entries'}
+          </span>
+        </div>
+
+        {savedData.storageError && (
+          <p className="storage-warning" role="status">
+            {savedData.storageError}
+          </p>
+        )}
+
+        {savedData.submissions.length === 0 ? (
+          <p className="empty-state">Your submitted details will appear here.</p>
+        ) : (
+          <div className="table-scroll">
+            <table className="submissions-table">
+              <thead>
+                <tr>
+                  <th scope="col">Name</th>
+                  <th scope="col">Email</th>
+                  <th scope="col">Phone</th>
+                  <th scope="col">Subject</th>
+                  <th scope="col">Message</th>
+                </tr>
+              </thead>
+              <tbody>
+                {savedData.submissions.map((submission) => (
+                  <tr key={submission.id}>
+                    <td>{submission.name}</td>
+                    <td>{submission.email}</td>
+                    <td>{submission.phone || '—'}</td>
+                    <td>{subjectLabels[submission.subject] ?? submission.subject}</td>
+                    <td className="message-cell">{submission.message}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
     </main>
   )
