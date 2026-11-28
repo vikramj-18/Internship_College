@@ -1,59 +1,158 @@
 import { useEffect, useMemo, useState } from 'react'
 import './App.css'
 
-const PRODUCTS_API = 'https://dummyjson.com/products?limit=30'
+const TASKS_API = 'https://dummyjson.com/todos?limit=16'
+const SETTINGS_KEY = 'pulseworks-preferences'
+const ROUTES = ['tasks', 'analytics', 'settings']
 
-function formatPrice(price) {
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: 'USD',
-  }).format(price)
+const defaultSettings = {
+  emailUpdates: true,
+  weeklySummary: false,
+  compactView: false,
+}
+
+function getRoute() {
+  const route = window.location.hash.slice(1).toLowerCase()
+  return ROUTES.includes(route) ? route : 'tasks'
+}
+
+function readSettings() {
+  try {
+    const saved = window.localStorage.getItem(SETTINGS_KEY)
+    if (!saved) return { ...defaultSettings }
+
+    const parsed = JSON.parse(saved)
+    return {
+      emailUpdates: typeof parsed.emailUpdates === 'boolean'
+        ? parsed.emailUpdates
+        : defaultSettings.emailUpdates,
+      weeklySummary: typeof parsed.weeklySummary === 'boolean'
+        ? parsed.weeklySummary
+        : defaultSettings.weeklySummary,
+      compactView: typeof parsed.compactView === 'boolean'
+        ? parsed.compactView
+        : defaultSettings.compactView,
+    }
+  } catch (error) {
+    console.error('Could not read workspace preferences.', error)
+    return { ...defaultSettings }
+  }
+}
+
+function Icon({ name, size = 20, className }) {
+  const common = {
+    'aria-hidden': true,
+    className,
+    fill: 'none',
+    height: size,
+    stroke: 'currentColor',
+    strokeLinecap: 'round',
+    strokeLinejoin: 'round',
+    strokeWidth: 1.7,
+    viewBox: '0 0 24 24',
+    width: size,
+  }
+
+  const paths = {
+    tasks: <><rect x="4" y="4" width="16" height="16" rx="3" /><path d="m8 12 2.3 2.3L16 8.8" /></>,
+    analytics: <><path d="M4 19V5" /><path d="M4 19h16" /><path d="m7 15 3-4 3 2 5-7" /></>,
+    settings: <><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z" /><path d="m19.4 15 .1.1 1.2.9-1.2 2.1-1.4-.5a8 8 0 0 1-1.7 1l-.2 1.5h-2.4l-.3-1.5a8 8 0 0 1-1.8-1l-1.4.5-1.2-2.1 1.2-.9a7 7 0 0 1 0-2l-1.2-.9 1.2-2.1 1.4.5a8 8 0 0 1 1.8-1l.3-1.5h2.4l.2 1.5a8 8 0 0 1 1.7 1l1.4-.5 1.2 2.1-1.2.9a7 7 0 0 1 0 2Z" transform="translate(-1 -1) scale(.96)" /></>,
+    search: <><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 4 4" /></>,
+    bell: <><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" /><path d="M10 21h4" /></>,
+    sparkles: <><path d="m12 3 1.5 5.5L19 10l-5.5 1.5L12 17l-1.5-5.5L5 10l5.5-1.5L12 3Z" /><path d="m19 15 .8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15Z" /></>,
+    plus: <><path d="M12 5v14M5 12h14" /></>,
+    chevron: <path d="m9 18 6-6-6-6" />,
+    arrow: <><path d="M5 12h14" /><path d="m13 6 6 6-6 6" /></>,
+    clock: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
+    users: <><path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /><circle cx="10" cy="7" r="4" /><path d="M20 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8" /></>,
+    check: <path d="m5 12 4 4L19 6" />,
+    close: <><path d="m18 6-12 12M6 6l12 12" /></>,
+  }
+
+  return <svg {...common}>{paths[name]}</svg>
 }
 
 function App() {
-  const [products, setProducts] = useState([])
+  const [route, setRoute] = useState(getRoute)
+  const [tasks, setTasks] = useState([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
-  const [activeCategory, setActiveCategory] = useState('All')
+  const [refreshKey, setRefreshKey] = useState(0)
+  const [filter, setFilter] = useState('all')
   const [search, setSearch] = useState('')
-  const [sortOrder, setSortOrder] = useState('featured')
-  const [cart, setCart] = useState({})
-  const [cartOpen, setCartOpen] = useState(false)
+  const [settings, setSettings] = useState(readSettings)
+  const [settingsMessage, setSettingsMessage] = useState('')
+  const formattedDate = new Intl.DateTimeFormat('en-US', {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+  }).format(new Date()).toUpperCase()
+
+  useEffect(() => {
+    function syncRoute() {
+      setRoute(getRoute())
+    }
+
+    if (!window.location.hash) {
+      window.history.replaceState(null, '', '#tasks')
+    }
+
+    window.addEventListener('hashchange', syncRoute)
+    return () => window.removeEventListener('hashchange', syncRoute)
+  }, [])
 
   useEffect(() => {
     const controller = new AbortController()
 
-    async function loadProducts() {
+    async function fetchTasks() {
+      setLoading(true)
+      setLoadError('')
+
       try {
-        const response = await fetch(PRODUCTS_API, { signal: controller.signal })
+        const response = await fetch(TASKS_API, {
+          headers: { Accept: 'application/json' },
+          signal: controller.signal,
+        })
 
         if (!response.ok) {
-          throw new Error(`The product service returned ${response.status}.`)
+          throw new Error(`Task service returned HTTP ${response.status}.`)
+        }
+
+        const contentType = response.headers.get('content-type') ?? ''
+        if (!contentType.includes('application/json')) {
+          throw new Error('Task service returned an unexpected content type.')
         }
 
         const data = await response.json()
-
-        if (!Array.isArray(data.products)) {
-          throw new Error('The product service returned an unexpected response.')
+        if (!Array.isArray(data.todos)) {
+          throw new Error('Task service returned an unexpected response shape.')
         }
 
-        const productsFromApi = data.products.map((product) => ({
-          ...product,
-          image: product.thumbnail || product.images?.[0],
-          rating: {
-            rate: typeof product.rating === 'number'
-              ? product.rating
-              : product.rating?.rate ?? 0,
-            count: product.reviews?.length ?? product.stock ?? 0,
-          },
-        }))
+        const validTasks = data.todos.filter(
+          (task) =>
+            task !== null &&
+            typeof task === 'object' &&
+            Number.isInteger(task.id) &&
+            typeof task.todo === 'string' &&
+            typeof task.completed === 'boolean' &&
+            Number.isInteger(task.userId),
+        )
 
-        setProducts(productsFromApi)
-        setLoadError('')
+        if (!validTasks.length && data.todos.length) {
+          throw new Error('Task service returned no valid task records.')
+        }
+
+        setTasks(validTasks.map((task) => ({
+          id: task.id,
+          title: task.todo,
+          completed: task.completed,
+          userId: task.userId,
+        })))
       } catch (error) {
         if (error.name !== 'AbortError') {
-          console.error('Could not load products.', error)
-          setLoadError('We couldn’t load the products. Check your connection and try again.')
+          console.error('Could not load tasks from the API.', error)
+          setLoadError('Tasks could not be loaded. Check your connection and try again.')
         }
       } finally {
         if (!controller.signal.aborted) {
@@ -62,353 +161,343 @@ function App() {
       }
     }
 
-    loadProducts()
+    fetchTasks()
     return () => controller.abort()
-  }, [])
+  }, [refreshKey])
 
-  const categories = useMemo(
-    () => ['All', ...new Set(products.map((product) => product.category))],
-    [products],
-  )
+  const completedCount = tasks.filter((task) => task.completed).length
+  const openCount = tasks.length - completedCount
+  const progress = tasks.length ? Math.round((completedCount / tasks.length) * 100) : 0
 
-  const visibleProducts = useMemo(() => {
-    const normalizedSearch = search.trim().toLowerCase()
-    const filteredProducts = products.filter((product) => {
-      const matchesCategory =
-        activeCategory === 'All' || product.category === activeCategory
-      const matchesSearch =
-        !normalizedSearch ||
-        product.title.toLowerCase().includes(normalizedSearch) ||
-        product.category.toLowerCase().includes(normalizedSearch)
-
-      return matchesCategory && matchesSearch
+  const filteredTasks = useMemo(() => {
+    const query = search.trim().toLowerCase()
+    return tasks.filter((task) => {
+      const matchesFilter =
+        filter === 'all' ||
+        (filter === 'open' && !task.completed) ||
+        (filter === 'completed' && task.completed)
+      return matchesFilter && (!query || task.title.toLowerCase().includes(query))
     })
+  }, [filter, search, tasks])
 
-    if (sortOrder === 'price-low') {
-      return filteredProducts.toSorted((a, b) => a.price - b.price)
-    }
-    if (sortOrder === 'price-high') {
-      return filteredProducts.toSorted((a, b) => b.price - a.price)
-    }
-    if (sortOrder === 'rating') {
-      return filteredProducts.toSorted(
-        (a, b) => b.rating.rate - a.rating.rate,
-      )
-    }
-
-    return filteredProducts
-  }, [activeCategory, products, search, sortOrder])
-
-  const cartItems = useMemo(
-    () =>
-      products
-        .filter((product) => cart[product.id])
-        .map((product) => ({ ...product, quantity: cart[product.id] })),
-    [cart, products],
-  )
-  const cartCount = Object.values(cart).reduce((total, quantity) => total + quantity, 0)
-  const cartTotal = cartItems.reduce(
-    (total, product) => total + product.price * product.quantity,
-    0,
-  )
-  const heroProduct = products.find((product) =>
-    product.category.toLowerCase().includes('electronics'),
-  ) ?? products[0]
-
-  function addToCart(product) {
-    setCart((currentCart) => ({
-      ...currentCart,
-      [product.id]: (currentCart[product.id] ?? 0) + 1,
-    }))
+  function toggleTask(taskId) {
+    setTasks((currentTasks) =>
+      currentTasks.map((task) =>
+        task.id === taskId ? { ...task, completed: !task.completed } : task,
+      ),
+    )
   }
 
-  function removeFromCart(productId) {
-    setCart((currentCart) => {
-      const nextCart = { ...currentCart }
-      if (nextCart[productId] > 1) {
-        nextCart[productId] -= 1
-      } else {
-        delete nextCart[productId]
-      }
-      return nextCart
-    })
+  function saveSettings(nextSettings) {
+    setSettings(nextSettings)
+    try {
+      window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(nextSettings))
+      setSettingsMessage('Your preferences have been saved.')
+    } catch (error) {
+      console.error('Could not save workspace preferences.', error)
+      setSettingsMessage('Preferences apply for this session but could not be saved.')
+    }
+  }
+
+  const pageTitles = {
+    tasks: ['Tasks', 'Plan, track, and get things done.'],
+    analytics: ['Analytics', 'A clearer view of your team’s momentum.'],
+    settings: ['Settings', 'Make PulseWorks feel like your workspace.'],
   }
 
   return (
-    <div className="storefront">
-      <div className="announcement">
-        <span>GOOD FINDS, BETTER DAYS</span>
-        <span className="announcement-divider" aria-hidden="true">✦</span>
-        <span>Free shipping on orders over $50</span>
-      </div>
-
-      <header className="site-header">
-        <a className="brand" href="#home" aria-label="Daylight home">
-          <span className="brand-mark" aria-hidden="true">d</span>
-          <span>daylight<span className="brand-period">.</span></span>
+    <div className={`workspace${settings.compactView ? ' compact-view' : ''}`}>
+      <aside className="sidebar">
+        <a className="brand" href="#tasks" aria-label="PulseWorks AI home">
+          <span className="brand-icon"><Icon name="sparkles" size={19} /></span>
+          <span className="brand-name">pulse<span>works</span><small>AI</small></span>
         </a>
 
-        <nav className="main-nav" aria-label="Main navigation">
-          <a className="nav-link active" href="#home">Home</a>
-          <a className="nav-link" href="#shop">Shop</a>
-          <a className="nav-link" href="#about">Our story</a>
-        </nav>
-
-        <div className="header-actions">
-          <a className="contact-link" href="mailto:hello@daylight.shop">Contact</a>
-          <button
-            aria-expanded={cartOpen}
-            aria-label={`Shopping bag, ${cartCount} items`}
-            className="cart-button"
-            onClick={() => setCartOpen((isOpen) => !isOpen)}
-            type="button"
-          >
-            <svg aria-hidden="true" fill="none" viewBox="0 0 24 24">
-              <path d="M5 8h14l1 12H4L5 8Z" />
-              <path d="M9 9V6a3 3 0 0 1 6 0v3" />
-            </svg>
-            <span>Bag</span>
-            <span className="cart-count">{cartCount}</span>
-          </button>
+        <div className="workspace-switcher">
+          <div className="workspace-avatar">P</div>
+          <div className="workspace-switcher-copy">
+            <span className="switcher-label">WORKSPACE</span>
+            <strong>PulseWorks Studio</strong>
+          </div>
+          <span className="switcher-dots" aria-hidden="true">•••</span>
         </div>
 
-        {cartOpen && (
-          <aside className="cart-panel" aria-label="Shopping bag">
-            <div className="cart-panel-heading">
-              <h2>Your bag</h2>
-              <button
-                aria-label="Close shopping bag"
-                className="close-cart"
-                onClick={() => setCartOpen(false)}
-                type="button"
-              >
-                ×
-              </button>
-            </div>
-            {cartItems.length === 0 ? (
-              <p className="cart-empty">Your bag is waiting for something good.</p>
-            ) : (
-              <>
-                <ul className="cart-list">
-                  {cartItems.map((product) => (
-                    <li className="cart-item" key={product.id}>
-                      <img src={product.image} alt="" />
-                      <div className="cart-item-info">
-                        <span className="cart-item-title">{product.title}</span>
-                        <span className="cart-item-price">
-                          {product.quantity} × {formatPrice(product.price)}
-                        </span>
-                      </div>
-                      <button
-                        aria-label={`Remove one ${product.title} from bag`}
-                        className="remove-item"
-                        onClick={() => removeFromCart(product.id)}
-                        type="button"
-                      >
-                        −
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-                <div className="cart-total">
-                  <span>Subtotal</span>
-                  <strong>{formatPrice(cartTotal)}</strong>
-                </div>
-                <p className="cart-note">Shipping and taxes calculated at checkout.</p>
-              </>
-            )}
-          </aside>
-        )}
-      </header>
-
-      <main>
-        <section className="hero" id="home">
-          <div className="hero-copy">
-            <p className="hero-kicker"><span /> LITTLE THINGS, WELL CHOSEN</p>
-            <h1>Make room for<br />the <em>good stuff.</em></h1>
-            <p className="hero-description">
-              Thoughtful picks for your everyday — from the pieces you wear to
-              the things you keep.
-            </p>
-            <a className="hero-cta" href="#shop">
-              Explore the collection <span aria-hidden="true">↗</span>
+        <p className="nav-section-label">WORKSPACE</p>
+        <nav className="sidebar-nav" aria-label="Workspace navigation">
+          {ROUTES.map((item) => (
+            <a
+              aria-current={route === item ? 'page' : undefined}
+              className={`sidebar-link${route === item ? ' selected' : ''}`}
+              href={`#${item}`}
+              key={item}
+            >
+              <Icon name={item} size={19} />
+              <span>{item.charAt(0).toUpperCase() + item.slice(1)}</span>
+              {item === 'tasks' && <span className="nav-count">{tasks.length || '—'}</span>}
+              {item === 'analytics' && <Icon className="nav-chevron" name="chevron" size={15} />}
             </a>
-            <div className="hero-footnote">
-              <span className="hero-asterisk" aria-hidden="true">✳</span>
-              <span>Curated for the way you live.</span>
-            </div>
+          ))}
+        </nav>
+
+        <div className="sidebar-spacer" />
+        <div className="sidebar-upgrade">
+          <div className="upgrade-sparkle"><Icon name="sparkles" size={16} /></div>
+          <strong>A little more focus.</strong>
+          <p>Let AI take the busywork off your plate.</p>
+          <button type="button" onClick={() => { window.location.hash = '#analytics' }}>
+            Explore insights <Icon name="arrow" size={15} />
+          </button>
+        </div>
+        <div className="profile-card">
+          <div className="profile-avatar">JD</div>
+          <div className="profile-copy">
+            <strong>Jordan Davis</strong>
+            <span>Workspace owner</span>
           </div>
-          <div className="hero-art" aria-label="Featured product">
-            <div className="hero-art-circle" />
-            <div className="hero-art-note">A LITTLE<br />EVERYDAY<br />MAGIC <span>✳</span></div>
-            {heroProduct ? (
-              <img
-                className="hero-product-image"
-                src={heroProduct.image}
-                alt={heroProduct.title}
+          <span className="profile-menu" aria-hidden="true">•••</span>
+        </div>
+      </aside>
+
+      <div className="main-shell">
+        <header className="topbar">
+          <div className="breadcrumb">
+            <span>PulseWorks Studio</span>
+            <Icon name="chevron" size={14} />
+            <strong>{pageTitles[route][0]}</strong>
+          </div>
+          <div className="topbar-actions">
+            <label className="global-search">
+              <Icon name="search" size={17} />
+              <input
+                aria-label="Search tasks"
+                onChange={(event) => {
+                  setSearch(event.target.value)
+                  if (route !== 'tasks') window.location.hash = '#tasks'
+                }}
+                placeholder="Search anything..."
+                value={search}
               />
-            ) : (
-              <div className="hero-image-placeholder" />
-            )}
-            <div className="hero-art-caption">PICKED WITH PURPOSE</div>
+              <kbd>⌘ K</kbd>
+            </label>
+            <button aria-label="Notifications" className="icon-button notification-button" type="button">
+              <Icon name="bell" size={19} />
+              <span />
+            </button>
+            <div className="topbar-avatar">JD</div>
           </div>
-          <span className="hero-side-label">THE DAYLIGHT EDIT — NO. 01</span>
-        </section>
+        </header>
 
-        <section className="shop-section" id="shop" aria-labelledby="shop-title">
-          <div className="shop-heading">
+        <main className="page-content">
+          <div className="page-heading">
             <div>
-              <p className="section-kicker">THE GOOD STUFF</p>
-              <h2 id="shop-title">Shop the edit<span>.</span></h2>
+              <p className="date-line">{formattedDate} <span className="date-sparkle">✦</span></p>
+              <h1>{pageTitles[route][0]}<span className="heading-period">.</span></h1>
+              <p className="page-subtitle">{pageTitles[route][1]}</p>
             </div>
-            <p className="shop-subtitle">
-              A few things we think you&apos;ll love.
-              <span>{products.length ? `${products.length} finds to explore` : 'Fresh finds, coming right up'}</span>
-            </p>
-          </div>
-
-          <div className="shop-toolbar">
-            <div className="category-list" aria-label="Filter by category">
-              {categories.map((category) => (
-                <button
-                  aria-pressed={activeCategory === category}
-                  className={`category-button${activeCategory === category ? ' selected' : ''}`}
-                  key={category}
-                  onClick={() => setActiveCategory(category)}
-                  type="button"
-                >
-                  {category === 'All'
-                    ? 'All finds'
-                    : category.replace(/(^\w|\s\w)/g, (letter) => letter.toUpperCase())}
+            <div className="heading-actions">
+              <span className="team-presence"><i /> Your team is in focus</span>
+              {route === 'tasks' && (
+                <button className="primary-button" onClick={() => setFilter('open')} type="button">
+                  <Icon name="plus" size={17} /> Focus on open tasks
                 </button>
-              ))}
-            </div>
-
-            <div className="shop-tools">
-              <label className="search-box">
-                <svg aria-hidden="true" fill="none" viewBox="0 0 20 20">
-                  <circle cx="8.8" cy="8.8" r="5.8" />
-                  <path d="m13.2 13.2 4 4" />
-                </svg>
-                <input
-                  onChange={(event) => setSearch(event.target.value)}
-                  placeholder="Find something..."
-                  type="search"
-                  value={search}
-                />
-              </label>
-              <label className="sort-box">
-                <span className="visually-hidden">Sort products</span>
-                <select
-                  onChange={(event) => setSortOrder(event.target.value)}
-                  value={sortOrder}
-                >
-                  <option value="featured">Featured</option>
-                  <option value="price-low">Price: low to high</option>
-                  <option value="price-high">Price: high to low</option>
-                  <option value="rating">Top rated</option>
-                </select>
-              </label>
+              )}
             </div>
           </div>
 
-          {loading && (
-            <div className="product-grid" aria-label="Loading products" aria-busy="true">
-              {Array.from({ length: 8 }, (_, index) => (
-                <div className="product-skeleton" key={index}>
-                  <div className="skeleton-image" />
-                  <div className="skeleton-line" />
-                  <div className="skeleton-line short" />
-                </div>
-              ))}
-            </div>
-          )}
-
-          {!loading && loadError && (
-            <div className="load-state" role="alert">
-              <span className="load-state-icon" aria-hidden="true">!</span>
-              <h3>Our shelves are taking a moment.</h3>
-              <p>{loadError}</p>
-              <button
-                className="retry-button"
-                onClick={() => window.location.reload()}
-                type="button"
-              >
-                Try again
-              </button>
-            </div>
-          )}
-
-          {!loading && !loadError && visibleProducts.length === 0 && (
-            <div className="load-state">
-              <span className="load-state-icon" aria-hidden="true">⌕</span>
-              <h3>No finds just yet.</h3>
-              <p>Try a different search or category.</p>
-            </div>
-          )}
-
-          {!loading && !loadError && visibleProducts.length > 0 && (
-            <div className="product-grid">
-              {visibleProducts.map((product, index) => (
-                <article className="product-card" key={product.id}>
-                  <div className="product-image-wrap">
-                    <span className="product-index">
-                      {String(index + 1).padStart(2, '0')}
-                    </span>
-                    <img
-                      alt={product.title}
-                      className="product-image"
-                      loading="lazy"
-                      src={product.image}
-                    />
-                    <button
-                      aria-label={`Add ${product.title} to bag`}
-                      className="quick-add"
-                      onClick={() => addToCart(product)}
-                      type="button"
-                    >
-                      <span>Add to bag</span>
-                      <span aria-hidden="true">+</span>
-                    </button>
-                  </div>
-                  <div className="product-info">
-                    <div className="product-title-row">
-                      <h3>{product.title}</h3>
-                      <span className="product-price">{formatPrice(product.price)}</span>
-                    </div>
-                    <div className="product-meta">
-                      <span>
-                        {product.category.replace(/(^\w|\s\w)/g, (letter) =>
-                          letter.toUpperCase(),
-                        )}
-                      </span>
-                      <span className="product-rating">
-                        <span aria-hidden="true">★</span> {product.rating.rate}
-                        <span className="rating-count">({product.rating.count})</span>
-                      </span>
-                    </div>
-                  </div>
+          {route === 'tasks' && (
+            <>
+              <section className="stats-grid" aria-label="Task overview">
+                <article className="stat-card">
+                  <div className="stat-top"><span className="stat-icon purple"><Icon name="tasks" size={18} /></span><span className="stat-trend positive">DEMO API</span></div>
+                  <span className="stat-label">Total tasks</span>
+                  <strong className="stat-number">{loading ? '—' : tasks.length}</strong>
+                  <span className="stat-footnote">Across your workspace</span>
                 </article>
-              ))}
-            </div>
+                <article className="stat-card">
+                  <div className="stat-top"><span className="stat-icon orange"><Icon name="clock" size={18} /></span><span className="stat-trend neutral">In progress</span></div>
+                  <span className="stat-label">Open tasks</span>
+                  <strong className="stat-number">{loading ? '—' : openCount}</strong>
+                  <span className="stat-footnote">Ready for your attention</span>
+                </article>
+                <article className="stat-card">
+                  <div className="stat-top"><span className="stat-icon green"><Icon name="check" size={18} /></span><span className="stat-trend positive">From API</span></div>
+                  <span className="stat-label">Completed</span>
+                  <strong className="stat-number">{loading ? '—' : completedCount}</strong>
+                  <span className="stat-footnote">Nice work, keep it going</span>
+                </article>
+                <article className="stat-card progress-stat">
+                  <div className="stat-top"><span className="stat-icon blue"><Icon name="analytics" size={18} /></span><span className="stat-period">SNAPSHOT</span></div>
+                  <span className="stat-label">Completion rate</span>
+                  <strong className="stat-number">{loading ? '—' : `${progress}%`}</strong>
+                  <div className="mini-progress"><span style={{ width: `${progress}%` }} /></div>
+                </article>
+              </section>
+
+              <section className="task-panel" aria-labelledby="task-list-title">
+                <div className="panel-heading">
+                  <div>
+                    <div className="panel-title-row"><h2 id="task-list-title">Your tasks</h2><span className="task-total">{loading ? '...' : tasks.length}</span></div>
+                    <p>A little progress goes a long way.</p>
+                  </div>
+                  <div className="task-panel-tools">
+                    <div className="task-filters" aria-label="Filter tasks">
+                      {['all', 'open', 'completed'].map((item) => (
+                        <button
+                          aria-pressed={filter === item}
+                          className={filter === item ? 'filter-active' : ''}
+                          key={item}
+                          onClick={() => setFilter(item)}
+                          type="button"
+                        >
+                          {item.charAt(0).toUpperCase() + item.slice(1)}
+                        </button>
+                      ))}
+                    </div>
+                    <button className="more-button" aria-label="More task options" type="button">•••</button>
+                  </div>
+                </div>
+
+                {loading && (
+                  <div className="task-state" aria-live="polite">
+                    <span className="spinner" />
+                    <p>Gathering your tasks...</p>
+                  </div>
+                )}
+                {!loading && loadError && (
+                  <div className="task-state error-state" role="alert">
+                    <span className="state-symbol">!</span>
+                    <p>{loadError}</p>
+                    <button className="text-button" onClick={() => setRefreshKey((key) => key + 1)} type="button">Try again</button>
+                  </div>
+                )}
+                {!loading && !loadError && filteredTasks.length === 0 && (
+                  <div className="task-state">
+                    <span className="state-symbol"><Icon name="check" size={20} /></span>
+                    <p>{search ? 'No tasks match your search.' : 'Nothing here right now. Enjoy the breathing room.'}</p>
+                  </div>
+                )}
+                {!loading && !loadError && filteredTasks.length > 0 && (
+                  <ul className="task-list">
+                    {filteredTasks.map((task, index) => (
+                      <li className={`task-row${task.completed ? ' task-complete' : ''}`} key={task.id}>
+                        <button
+                          aria-label={`${task.completed ? 'Mark as open' : 'Mark as complete'}: ${task.title}`}
+                          aria-pressed={task.completed}
+                          className={`task-checkbox${task.completed ? ' checked' : ''}`}
+                          onClick={() => toggleTask(task.id)}
+                          type="button"
+                        >
+                          {task.completed && <Icon name="check" size={14} />}
+                        </button>
+                        <span className="task-color-dot" style={{ '--task-hue': (index * 47 + 255) % 360 }} />
+                        <span className="task-title">{task.title}</span>
+                        <span className="task-owner"><span className={`owner-avatar owner-${task.userId % 5}`}>{String.fromCharCode(65 + task.userId % 26)}</span> API user {task.userId}</span>
+                        <span className={`task-status${task.completed ? ' status-done' : ' status-open'}`}>
+                          <i />{task.completed ? 'Completed' : 'Open'}
+                        </span>
+                        <button aria-label={`Task ${task.id} options`} className="row-more" type="button">•••</button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <div className="panel-footer">
+                  <span>{loading ? 'Loading tasks' : `Showing ${filteredTasks.length} of ${tasks.length} tasks`}</span>
+                  <a href="#analytics">View analytics <Icon name="arrow" size={14} /></a>
+                </div>
+              </section>
+            </>
           )}
-        </section>
 
-        <section className="about-strip" id="about">
-          <span className="about-symbol" aria-hidden="true">✳</span>
-          <p>Less scrolling, better finding. <em>That&apos;s the daylight way.</em></p>
-          <a href="#shop">Find your favorite <span aria-hidden="true">↗</span></a>
-        </section>
-      </main>
+          {route === 'analytics' && (
+            <section className="analytics-layout">
+              <div className="analytics-cards">
+                <article className="analytics-card"><span className="analytics-label">Tasks in workspace</span><strong>{loading ? '—' : tasks.length}</strong><span>Loaded from your task source</span></article>
+                <article className="analytics-card"><span className="analytics-label">Completed</span><strong>{loading ? '—' : completedCount}</strong><span>Marked complete this session</span></article>
+                <article className="analytics-card"><span className="analytics-label">Completion rate</span><strong>{loading ? '—' : `${progress}%`}</strong><span>Completed tasks / total tasks</span></article>
+              </div>
+              <div className="analytics-main-card">
+                <div className="panel-heading">
+                  <div><h2>Workspace progress</h2><p>A live snapshot of tasks returned by the API.</p></div>
+                  <span className="chart-period">CURRENT SNAPSHOT</span>
+                </div>
+                {loading ? <div className="task-state"><span className="spinner" /><p>Loading workspace data...</p></div> : loadError ? (
+                  <div className="task-state error-state" role="alert"><p>{loadError}</p><button className="text-button" onClick={() => setRefreshKey((key) => key + 1)} type="button">Try again</button></div>
+                ) : (
+                  <div className="analytics-chart">
+                    <div className="chart-y-labels"><span>100%</span><span>75%</span><span>50%</span><span>25%</span><span>0%</span></div>
+                    <div className="chart-area">
+                      <div className="chart-grid"><i /><i /><i /><i /><i /></div>
+                      <div className="chart-bars">
+                        <div className="chart-bar-group"><div className="chart-bar-wrap"><span className="chart-bar completed-bar" style={{ height: `${Math.max(progress, 5)}%` }} /></div><span>Completed</span></div>
+                        <div className="chart-bar-group"><div className="chart-bar-wrap"><span className="chart-bar open-bar" style={{ height: `${Math.max(100 - progress, 5)}%` }} /></div><span>In progress</span></div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+                {!loading && !loadError && <div className="chart-legend"><span><i className="legend-complete" />Completed <strong>{completedCount}</strong></span><span><i className="legend-open" />In progress <strong>{openCount}</strong></span></div>}
+              </div>
+              <div className="insight-card">
+                <div className="insight-icon"><Icon name="sparkles" size={20} /></div>
+                <div><span className="insight-kicker">PULSE INSIGHT</span><h3>{progress >= 50 ? 'You’re building great momentum.' : 'Every task checked off moves you forward.'}</h3><p>Your workspace has {openCount} open {openCount === 1 ? 'task' : 'tasks'} and {completedCount} completed. Keep your next step small and focused.</p></div>
+              </div>
+            </section>
+          )}
 
-      <footer className="site-footer">
-        <a className="brand footer-brand" href="#home">
-          <span className="brand-mark" aria-hidden="true">d</span>
-          <span>daylight<span className="brand-period">.</span></span>
-        </a>
-        <span>Good things for every day.</span>
-        <span>Product images and details via DummyJSON API.</span>
-      </footer>
+          {route === 'settings' && (
+            <section className="settings-layout">
+              <div className="settings-intro">
+                <div className="settings-avatar">JD</div>
+                <div><h2>Jordan Davis</h2><p>jordan@pulseworks.ai · Workspace owner</p></div>
+                <button className="secondary-button" type="button">Edit profile</button>
+              </div>
+              <div className="settings-section">
+                <div className="settings-section-heading"><h2>Preferences</h2><p>Choose how PulseWorks keeps you in the loop.</p></div>
+                <SettingToggle
+                  description="Get updates when tasks change or are assigned to you."
+                  label="Email notifications"
+                  checked={settings.emailUpdates}
+                  onChange={(checked) => saveSettings({ ...settings, emailUpdates: checked })}
+                />
+                <SettingToggle
+                  description="Receive a weekly snapshot of your workspace progress."
+                  label="Weekly summary"
+                  checked={settings.weeklySummary}
+                  onChange={(checked) => saveSettings({ ...settings, weeklySummary: checked })}
+                />
+                <SettingToggle
+                  description="Use a denser task list to fit more on your screen."
+                  label="Compact task list"
+                  checked={settings.compactView}
+                  onChange={(checked) => saveSettings({ ...settings, compactView: checked })}
+                />
+                <p aria-live="polite" className="settings-message" role="status">{settingsMessage}</p>
+              </div>
+              <div className="settings-section api-settings">
+                <div className="settings-section-heading"><h2>Connected data</h2><p>Workspace tasks are loaded from a public demo API.</p></div>
+                <div className="api-row"><span className={`api-status-dot${loadError ? ' api-status-error' : ''}`} /><div><strong>DummyJSON Tasks</strong><span>Read-only demo data · No credentials sent</span></div><span className={`connected-label${loadError ? ' connection-error' : ''}`}>{loading ? 'Checking' : loadError ? 'Unavailable' : 'Connected'}</span></div>
+              </div>
+            </section>
+          )}
+        </main>
+      </div>
+    </div>
+  )
+}
+
+function SettingToggle({ label, description, checked, onChange }) {
+  return (
+    <div className="setting-row">
+      <div className="setting-copy"><strong>{label}</strong><span>{description}</span></div>
+      <button
+        aria-checked={checked}
+        aria-label={label}
+        className={`toggle${checked ? ' toggle-on' : ''}`}
+        onClick={() => onChange(!checked)}
+        role="switch"
+        type="button"
+      >
+        <span />
+      </button>
     </div>
   )
 }
