@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
+import { createTask, deleteTask, getTasks, updateTask } from '../frontend/api.js'
 import './App.css'
 
-const TASKS_API = 'https://dummyjson.com/todos?limit=16'
 const SETTINGS_KEY = 'pulseworks-preferences'
 const ROUTES = ['tasks', 'analytics', 'settings']
 
@@ -77,9 +77,12 @@ function App() {
   const [tasks, setTasks] = useState([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
+  const [actionError, setActionError] = useState('')
   const [refreshKey, setRefreshKey] = useState(0)
   const [filter, setFilter] = useState('all')
   const [search, setSearch] = useState('')
+  const [newTaskTitle, setNewTaskTitle] = useState('')
+  const [savingTask, setSavingTask] = useState(false)
   const [settings, setSettings] = useState(readSettings)
   const [settingsMessage, setSettingsMessage] = useState('')
   const formattedDate = new Intl.DateTimeFormat('en-US', {
@@ -110,42 +113,28 @@ function App() {
       setLoadError('')
 
       try {
-        const response = await fetch(TASKS_API, {
-          headers: { Accept: 'application/json' },
-          signal: controller.signal,
-        })
-
-        if (!response.ok) {
-          throw new Error(`Task service returned HTTP ${response.status}.`)
-        }
-
-        const contentType = response.headers.get('content-type') ?? ''
-        if (!contentType.includes('application/json')) {
-          throw new Error('Task service returned an unexpected content type.')
-        }
-
-        const data = await response.json()
-        if (!Array.isArray(data.todos)) {
+        const data = await getTasks({ signal: controller.signal })
+        if (!Array.isArray(data)) {
           throw new Error('Task service returned an unexpected response shape.')
         }
 
-        const validTasks = data.todos.filter(
+        const validTasks = data.filter(
           (task) =>
             task !== null &&
             typeof task === 'object' &&
             Number.isInteger(task.id) &&
-            typeof task.todo === 'string' &&
+            typeof task.title === 'string' &&
             typeof task.completed === 'boolean' &&
             Number.isInteger(task.userId),
         )
 
-        if (!validTasks.length && data.todos.length) {
+        if (!validTasks.length && data.length) {
           throw new Error('Task service returned no valid task records.')
         }
 
         setTasks(validTasks.map((task) => ({
           id: task.id,
-          title: task.todo,
+          title: task.title,
           completed: task.completed,
           userId: task.userId,
         })))
@@ -180,12 +169,49 @@ function App() {
     })
   }, [filter, search, tasks])
 
-  function toggleTask(taskId) {
-    setTasks((currentTasks) =>
-      currentTasks.map((task) =>
-        task.id === taskId ? { ...task, completed: !task.completed } : task,
-      ),
-    )
+  async function toggleTask(task) {
+    setActionError('')
+    try {
+      const updatedTask = await updateTask(task.id, { completed: !task.completed })
+      setTasks((currentTasks) =>
+        currentTasks.map((currentTask) =>
+          currentTask.id === task.id ? updatedTask : currentTask,
+        ),
+      )
+    } catch (error) {
+      console.error('Could not update task.', error)
+      setActionError('That task could not be updated. Please try again.')
+    }
+  }
+
+  async function handleCreateTask(event) {
+    event.preventDefault()
+    const title = newTaskTitle.trim()
+    if (!title) return
+
+    setSavingTask(true)
+    setActionError('')
+    try {
+      const task = await createTask({ title })
+      setTasks((currentTasks) => [task, ...currentTasks])
+      setNewTaskTitle('')
+    } catch (error) {
+      console.error('Could not create task.', error)
+      setActionError('That task could not be created. Please try again.')
+    } finally {
+      setSavingTask(false)
+    }
+  }
+
+  async function handleDeleteTask(taskId) {
+    setActionError('')
+    try {
+      await deleteTask(taskId)
+      setTasks((currentTasks) => currentTasks.filter((task) => task.id !== taskId))
+    } catch (error) {
+      console.error('Could not delete task.', error)
+      setActionError('That task could not be deleted. Please try again.')
+    }
   }
 
   function saveSettings(nextSettings) {
@@ -308,7 +334,7 @@ function App() {
             <>
               <section className="stats-grid" aria-label="Task overview">
                 <article className="stat-card">
-                  <div className="stat-top"><span className="stat-icon purple"><Icon name="tasks" size={18} /></span><span className="stat-trend positive">DEMO API</span></div>
+                  <div className="stat-top"><span className="stat-icon purple"><Icon name="tasks" size={18} /></span><span className="stat-trend positive">LOCAL API</span></div>
                   <span className="stat-label">Total tasks</span>
                   <strong className="stat-number">{loading ? '—' : tasks.length}</strong>
                   <span className="stat-footnote">Across your workspace</span>
@@ -357,6 +383,20 @@ function App() {
                   </div>
                 </div>
 
+                <form className="task-create-form" onSubmit={handleCreateTask}>
+                  <input
+                    aria-label="New task title"
+                    maxLength={200}
+                    onChange={(event) => setNewTaskTitle(event.target.value)}
+                    placeholder="Add a task to your workspace..."
+                    value={newTaskTitle}
+                  />
+                  <button className="primary-button" disabled={savingTask || !newTaskTitle.trim()} type="submit">
+                    <Icon name="plus" size={15} /> {savingTask ? 'Adding...' : 'Add task'}
+                  </button>
+                </form>
+                {actionError && <p className="task-action-error" role="alert">{actionError}</p>}
+
                 {loading && (
                   <div className="task-state" aria-live="polite">
                     <span className="spinner" />
@@ -384,7 +424,7 @@ function App() {
                           aria-label={`${task.completed ? 'Mark as open' : 'Mark as complete'}: ${task.title}`}
                           aria-pressed={task.completed}
                           className={`task-checkbox${task.completed ? ' checked' : ''}`}
-                          onClick={() => toggleTask(task.id)}
+                          onClick={() => toggleTask(task)}
                           type="button"
                         >
                           {task.completed && <Icon name="check" size={14} />}
@@ -395,7 +435,13 @@ function App() {
                         <span className={`task-status${task.completed ? ' status-done' : ' status-open'}`}>
                           <i />{task.completed ? 'Completed' : 'Open'}
                         </span>
-                        <button aria-label={`Task ${task.id} options`} className="row-more" type="button">•••</button>
+                        <button
+                          aria-label={`Delete task: ${task.title}`}
+                          className="row-more"
+                          onClick={() => handleDeleteTask(task.id)}
+                          title="Delete task"
+                          type="button"
+                        >×</button>
                       </li>
                     ))}
                   </ul>
@@ -473,8 +519,8 @@ function App() {
                 <p aria-live="polite" className="settings-message" role="status">{settingsMessage}</p>
               </div>
               <div className="settings-section api-settings">
-                <div className="settings-section-heading"><h2>Connected data</h2><p>Workspace tasks are loaded from a public demo API.</p></div>
-                <div className="api-row"><span className={`api-status-dot${loadError ? ' api-status-error' : ''}`} /><div><strong>DummyJSON Tasks</strong><span>Read-only demo data · No credentials sent</span></div><span className={`connected-label${loadError ? ' connection-error' : ''}`}>{loading ? 'Checking' : loadError ? 'Unavailable' : 'Connected'}</span></div>
+                <div className="settings-section-heading"><h2>Connected data</h2><p>Workspace tasks are managed by your Express API.</p></div>
+                <div className="api-row"><span className={`api-status-dot${loadError ? ' api-status-error' : ''}`} /><div><strong>Local Express API</strong><span>Task data is stored in server memory</span></div><span className={`connected-label${loadError ? ' connection-error' : ''}`}>{loading ? 'Checking' : loadError ? 'Unavailable' : 'Connected'}</span></div>
               </div>
             </section>
           )}

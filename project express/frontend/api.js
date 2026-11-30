@@ -1,0 +1,43 @@
+const API_BASE_URL = '/api'
+
+async function request(method, path, body, signal) {
+  const options = {
+    method,
+    headers: { Accept: 'application/json' },
+    signal,
+  }
+
+  if (body !== undefined) {
+    options.headers['Content-Type'] = 'application/json'
+    options.body = JSON.stringify(body)
+  }
+
+  const response = await fetch(`${API_BASE_URL}${path}`, options)
+  if (response.status === 204) return null
+
+  const contentType = response.headers.get('content-type') ?? ''
+  if (!contentType.includes('application/json')) {
+    throw new Error(`API returned an unexpected content type (HTTP ${response.status}).`)
+  }
+
+  const data = await response.json()
+  if (!response.ok) {
+    throw new Error(data.error ?? `API request failed with HTTP ${response.status}.`)
+  }
+
+  return data
+}
+
+export const api = {
+  get: (path, { signal } = {}) => request('GET', path, undefined, signal),
+  post: (path, body) => request('POST', path, body),
+  put: (path, body) => request('PUT', path, body),
+  patch: (path, body) => request('PATCH', path, body),
+  delete: (path) => request('DELETE', path),
+}
+
+export const getTasks = (options) => api.get('/tasks', options)
+export const createTask = (task) => api.post('/tasks', task)
+export const replaceTask = (taskId, task) => api.put(`/tasks/${taskId}`, task)
+export const updateTask = (taskId, changes) => api.patch(`/tasks/${taskId}`, changes)
+export const deleteTask = (taskId) => api.delete(`/tasks/${taskId}`)

@@ -1,16 +1,50 @@
-# React + Vite
+# PulseWorks
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+PulseWorks is a React dashboard backed by an Express task API.
 
-Currently, two official plugins are available:
+## Project layout
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+- `src/` contains the Vite and React dashboard.
+- `frontend/api.js` contains the browser API client (`GET`, `POST`, `PUT`, `PATCH`, and `DELETE`).
+- `backend/server.js` contains the Express API and in-memory task store.
 
-## React Compiler
+## Run locally
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+Install dependencies once:
 
-## Expanding the ESLint configuration
+```sh
+npm install
+```
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+Start the API and frontend in separate terminals from this directory:
+
+```sh
+npm run server
+```
+
+```sh
+npm run dev
+```
+
+Vite proxies `/api` requests to `http://localhost:3000`. Task changes are kept in server memory and reset when the API process restarts.
+
+## API routes
+
+| Method | Route | Description |
+| --- | --- | --- |
+| `GET` | `/api/health` | Check API availability |
+| `GET` | `/api/tasks` | List tasks |
+| `GET` | `/api/tasks/:id` | Read one task |
+| `POST` | `/api/tasks` | Create a task |
+| `PUT` | `/api/tasks/:id` | Replace a task |
+| `PATCH` | `/api/tasks/:id` | Update selected task fields |
+| `DELETE` | `/api/tasks/:id` | Delete a task |
+
+Tasks use `{ "id": 1, "title": "Example", "completed": false, "userId": 1 }`. Creating a task requires a non-empty `title`; `completed` defaults to `false` and `userId` defaults to `1`. Replacing a task with `PUT` requires all fields except `id`.
+
+Run the frontend checks with:
+
+```sh
+npm run lint
+npm run build
+```
