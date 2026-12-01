@@ -6,7 +6,7 @@ PulseWorks is a React dashboard backed by an Express task API.
 
 - `src/` contains the Vite and React dashboard.
 - `frontend/api.js` contains the browser API client (`GET`, `POST`, `PUT`, `PATCH`, and `DELETE`).
-- `backend/server.js` contains the Express API and in-memory task store.
+- `backend/server.js` contains the Express API and MongoDB-backed task store.
 
 ## Run locally
 
@@ -16,7 +16,13 @@ Install dependencies once:
 npm install
 ```
 
-Start the API and frontend in separate terminals from this directory:
+Create a `.env` file in this directory with your MongoDB connection string, then start the API and frontend in separate terminals:
+
+```env
+MONGODB_URI=mongodb+srv://<username>:<password>@<cluster>/pulseworks
+```
+
+The provided `.env.example` shows the expected format. Keep your real connection string in `.env`; it is ignored by Git.
 
 ```sh
 npm run server
@@ -26,7 +32,16 @@ npm run server
 npm run dev
 ```
 
-Vite proxies `/api` requests to `http://localhost:3000`. Task changes are kept in server memory and reset when the API process restarts.
+Vite proxies `/api` requests to `http://localhost:3000`. Task changes are stored in the `pulseworks` database and persist when the API process restarts. The first API startup seeds the database with the example tasks if the task collection is empty.
+
+The server loads `MONGODB_URI` from `.env` and defaults to `mongodb://127.0.0.1:27017/pulseworks` when it is unset. You can also override it in the shell. For example, in PowerShell:
+
+```powershell
+$env:MONGODB_URI = "mongodb+srv://<username>:<password>@<cluster>/pulseworks"
+npm run server
+```
+
+Keep deployment credentials out of source control.
 
 ## API routes
 
