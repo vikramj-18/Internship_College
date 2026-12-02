@@ -8,8 +8,12 @@ async function request(method, path, body, signal) {
   }
 
   if (body !== undefined) {
-    options.headers['Content-Type'] = 'application/json'
-    options.body = JSON.stringify(body)
+    if (body instanceof FormData) {
+      options.body = body
+    } else {
+      options.headers['Content-Type'] = 'application/json'
+      options.body = JSON.stringify(body)
+    }
   }
 
   const response = await fetch(`${API_BASE_URL}${path}`, options)
@@ -41,3 +45,7 @@ export const createTask = (task) => api.post('/tasks', task)
 export const replaceTask = (taskId, task) => api.put(`/tasks/${taskId}`, task)
 export const updateTask = (taskId, changes) => api.patch(`/tasks/${taskId}`, changes)
 export const deleteTask = (taskId) => api.delete(`/tasks/${taskId}`)
+export const getFiles = (options) => api.get('/files', options)
+export const uploadFile = (fileData) => api.post('/files', fileData)
+export const updateFile = (fileId, changes) => api.patch(`/files/${fileId}`, changes)
+export const deleteFile = (fileId) => api.delete(`/files/${fileId}`)

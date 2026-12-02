@@ -1739,3 +1739,243 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+.files-layout {
+  display: grid;
+  gap: 16px;
+}
+
+.file-upload-panel,
+.files-panel {
+  overflow: hidden;
+  border: 1px solid #efedf4;
+  border-radius: 9px;
+  background: #fff;
+  box-shadow: 0 2px 6px rgba(43, 38, 70, 0.025);
+}
+
+.file-upload-form {
+  display: grid;
+  grid-template-columns: minmax(170px, 1.2fr) minmax(140px, 1fr) minmax(160px, 1fr) auto;
+  align-items: end;
+  gap: 12px;
+  padding: 16px 18px 12px;
+}
+
+.file-picker,
+.file-field {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  color: #777589;
+  font-size: 8px;
+  font-weight: 600;
+}
+
+.file-picker input,
+.file-field input {
+  width: 100%;
+  min-width: 0;
+  min-height: 34px;
+  border: 1px solid #e8e5ef;
+  border-radius: 6px;
+  padding: 7px 9px;
+  background: #fff;
+  color: #555368;
+  font: inherit;
+  font-size: 9px;
+}
+
+.file-picker input {
+  padding: 6px;
+  font-size: 8px;
+}
+
+.file-picker input::file-selector-button {
+  margin-right: 7px;
+  border: 0;
+  border-radius: 4px;
+  padding: 5px 7px;
+  background: #f2efff;
+  color: #6b4bd4;
+  font: inherit;
+  font-size: 8px;
+  cursor: pointer;
+}
+
+.file-field small {
+  color: #aaa8b7;
+  font-size: 7px;
+  font-weight: 400;
+}
+
+.file-upload-form > .primary-button {
+  min-height: 34px;
+  white-space: nowrap;
+}
+
+.file-storage-note {
+  margin: 0;
+  border-top: 1px solid #f1eff5;
+  padding: 9px 18px;
+  color: #9997a8;
+  font-size: 8px;
+}
+
+.file-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.file-row {
+  display: flex;
+  min-height: 68px;
+  align-items: center;
+  gap: 12px;
+  border-bottom: 1px solid #f3f1f6;
+  padding: 11px 18px;
+}
+
+.file-row:last-child {
+  border-bottom: 0;
+}
+
+.file-type-icon {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 8px;
+  background: #f1edff;
+  color: #7658df;
+}
+
+.file-copy {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 4px;
+}
+
+.file-copy a {
+  overflow: hidden;
+  color: #4b495f;
+  font-size: 9px;
+  font-weight: 600;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-copy a:hover {
+  color: #6b4bd4;
+  text-decoration: underline;
+}
+
+.file-copy > span,
+.file-copy p {
+  overflow: hidden;
+  margin: 0;
+  color: #9896a8;
+  font-size: 8px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-row-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+}
+
+.file-row-actions .secondary-button {
+  min-height: 28px;
+}
+
+.file-delete-button {
+  min-height: 28px;
+  border: 1px solid #f2e3e1;
+  border-radius: 6px;
+  padding: 0 9px;
+  background: #fff;
+  color: #bd6259;
+  font: inherit;
+  font-size: 8px;
+  cursor: pointer;
+}
+
+.file-delete-button:hover {
+  background: #fff7f6;
+}
+
+.file-edit-form {
+  display: grid;
+  width: 100%;
+  grid-template-columns: minmax(130px, 1fr) minmax(150px, 1.5fr) auto;
+  align-items: end;
+  gap: 10px;
+}
+
+@media (max-width: 760px) {
+  .file-upload-form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .file-edit-form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .file-edit-form .file-row-actions {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 520px) {
+  .file-upload-form {
+    grid-template-columns: 1fr;
+    padding: 13px 11px 10px;
+  }
+
+  .file-upload-form > .primary-button {
+    width: 100%;
+  }
+
+  .file-storage-note {
+    padding-right: 11px;
+    padding-left: 11px;
+    line-height: 1.4;
+  }
+
+  .file-row {
+    align-items: start;
+    gap: 8px;
+    padding: 11px 10px;
+  }
+
+  .file-type-icon {
+    width: 28px;
+    height: 28px;
+  }
+
+  .file-row-actions {
+    gap: 4px;
+  }
+
+  .file-row-actions .secondary-button,
+  .file-delete-button {
+    min-height: 25px;
+    padding-right: 6px;
+    padding-left: 6px;
+  }
+
+  .file-edit-form {
+    grid-template-columns: 1fr;
+  }
+
+  .file-edit-form .file-row-actions {
+    grid-column: auto;
+  }
+}

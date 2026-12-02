@@ -1,6 +1,8 @@
 import 'dotenv/config'
+import { v2 as cloudinary } from 'cloudinary'
 import express from 'express'
 import mongoose from 'mongoose'
+import multer from 'multer'
 import process from 'node:process'
 
 const app = express()
@@ -27,8 +29,39 @@ const counterSchema = new mongoose.Schema({
   sequence: { type: Number, required: true, default: 0 },
 }, { versionKey: false })
 
+const fileSchema = new mongoose.Schema({
+  name: { type: String, required: true, trim: true, maxlength: 200 },
+  description: { type: String, trim: true, maxlength: 500, default: '' },
+  originalName: { type: String, required: true },
+  url: { type: String, required: true },
+  publicId: { type: String, required: true },
+  resourceType: { type: String, required: true },
+  format: { type: String, default: '' },
+  bytes: { type: Number, required: true },
+  mimeType: { type: String, required: true },
+}, { timestamps: true, versionKey: false })
+
 const Task = mongoose.model('Task', taskSchema)
 const Counter = mongoose.model('Counter', counterSchema)
+const UploadedFile = mongoose.model('UploadedFile', fileSchema)
+
+if (process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET) {
+  cloudinary.config({
+    cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+    api_key: process.env.CLOUDINARY_API_KEY,
+    api_secret: process.env.CLOUDINARY_API_SECRET,
+    secure: true,
+  })
+}
+
+const cloudinaryConfig = cloudinary.config()
+const cloudinaryReady = Boolean(
+  cloudinaryConfig.cloud_name && cloudinaryConfig.api_key && cloudinaryConfig.api_secret,
+)
+const fileUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024, files: 1, fields: 2, fieldSize: 2048 },
+})
 
 app.use(express.json({ limit: '16kb' }))
 
@@ -87,6 +120,71 @@ function serializeTask(task) {
     completed: task.completed,
     userId: task.userId,
   }
+}
+
+function validateFileMetadata(body, { partial = false } = {}) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return { error: 'Request body must be an object.' }
+  }
+
+  const allowedFields = ['name', 'description']
+  const unknownFields = Object.keys(body).filter((field) => !allowedFields.includes(field))
+  if (unknownFields.length) {
+    return { error: `Unknown file field: ${unknownFields.join(', ')}.` }
+  }
+  if (partial && Object.keys(body).length === 0) {
+    return { error: 'Provide a name or description to update.' }
+  }
+  if (!partial && typeof body.name !== 'string') {
+    return { error: 'File name is required and must be a string.' }
+  }
+  if (body.name !== undefined && (typeof body.name !== 'string' || !body.name.trim() || body.name.trim().length > 200)) {
+    return { error: 'File name must contain 1 to 200 characters.' }
+  }
+  if (body.description !== undefined && (typeof body.description !== 'string' || body.description.trim().length > 500)) {
+    return { error: 'Description must be at most 500 characters.' }
+  }
+
+  return {
+    value: {
+      ...(body.name !== undefined && { name: body.name.trim() }),
+      ...(body.description !== undefined && { description: body.description.trim() }),
+    },
+  }
+}
+
+function serializeFile(file) {
+  return {
+    id: file._id.toString(),
+    name: file.name,
+    description: file.description,
+    originalName: file.originalName,
+    url: file.url,
+    resourceType: file.resourceType,
+    format: file.format,
+    bytes: file.bytes,
+    mimeType: file.mimeType,
+    createdAt: file.createdAt,
+    updatedAt: file.updatedAt,
+  }
+}
+
+function uploadToCloudinary(file) {
+  return new Promise((resolve, reject) => {
+    const stream = cloudinary.uploader.upload_stream(
+      { folder: 'pulseworks', resource_type: 'auto' },
+      (error, result) => {
+        if (error) return reject(error)
+        if (!result) return reject(new Error('Cloudinary returned no upload result.'))
+        return resolve(result)
+      },
+    )
+    stream.end(file.buffer)
+  })
+}
+
+function getUploadedFileId(value) {
+  return mongoose.isObjectIdOrHexString(value) ? value : null
 }
 
 app.get('/api/health', (_request, response) => {
@@ -167,11 +265,131 @@ app.delete('/api/tasks/:id', async (request, response) => {
   return response.status(204).end()
 })
 
+app.get('/api/files', async (_request, response) => {
+  const files = await UploadedFile.find().sort({ createdAt: -1 }).lean()
+  response.json(files.map(serializeFile))
+})
+
+app.get('/api/files/:id', async (request, response) => {
+  const id = getUploadedFileId(request.params.id)
+  const file = id ? await UploadedFile.findById(id).lean() : null
+  if (!file) return response.status(404).json({ error: 'File not found.' })
+  return response.json(serializeFile(file))
+})
+
+app.post('/api/files', fileUpload.single('file'), async (request, response) => {
+  if (!cloudinaryReady) {
+    return response.status(503).json({ error: 'File uploads are not configured. Set Cloudinary credentials on the server.' })
+  }
+  if (!request.file) {
+    return response.status(400).json({ error: 'Select a file to upload.' })
+  }
+
+  const metadata = validateFileMetadata({
+    ...(typeof request.body.name === 'string' && request.body.name.trim() && { name: request.body.name }),
+    ...(request.body.description !== undefined && { description: request.body.description }),
+  }, { partial: true })
+  if (metadata.error) return response.status(400).json({ error: metadata.error })
+
+  let uploaded
+  try {
+    uploaded = await uploadToCloudinary(request.file)
+  } catch (error) {
+    console.error('Cloudinary file upload failed.', error)
+    return response.status(502).json({ error: 'Cloudinary could not upload this file.' })
+  }
+
+  try {
+    const file = await UploadedFile.create({
+      name: metadata.value.name ?? request.file.originalname.slice(0, 200),
+      description: metadata.value.description ?? '',
+      originalName: request.file.originalname,
+      url: uploaded.secure_url,
+      publicId: uploaded.public_id,
+      resourceType: uploaded.resource_type,
+      format: uploaded.format ?? '',
+      bytes: uploaded.bytes,
+      mimeType: request.file.mimetype,
+    })
+    return response.status(201).json(serializeFile(file))
+  } catch (error) {
+    try {
+      await cloudinary.uploader.destroy(uploaded.public_id, {
+        resource_type: uploaded.resource_type,
+      })
+    } catch (cleanupError) {
+      console.error('Could not remove a Cloudinary upload after its database record failed.', cleanupError)
+    }
+    throw error
+  }
+})
+
+app.put('/api/files/:id', async (request, response) => {
+  const id = getUploadedFileId(request.params.id)
+  if (!id) return response.status(404).json({ error: 'File not found.' })
+
+  const validation = validateFileMetadata(request.body)
+  if (validation.error) return response.status(400).json({ error: validation.error })
+
+  const file = await UploadedFile.findByIdAndUpdate(
+    id,
+    validation.value,
+    { new: true, runValidators: true },
+  ).lean()
+  if (!file) return response.status(404).json({ error: 'File not found.' })
+  return response.json(serializeFile(file))
+})
+
+app.patch('/api/files/:id', async (request, response) => {
+  const id = getUploadedFileId(request.params.id)
+  if (!id) return response.status(404).json({ error: 'File not found.' })
+
+  const validation = validateFileMetadata(request.body, { partial: true })
+  if (validation.error) return response.status(400).json({ error: validation.error })
+
+  const file = await UploadedFile.findByIdAndUpdate(
+    id,
+    validation.value,
+    { new: true, runValidators: true },
+  ).lean()
+  if (!file) return response.status(404).json({ error: 'File not found.' })
+  return response.json(serializeFile(file))
+})
+
+app.delete('/api/files/:id', async (request, response) => {
+  const id = getUploadedFileId(request.params.id)
+  if (!id) return response.status(404).json({ error: 'File not found.' })
+  if (!cloudinaryReady) {
+    return response.status(503).json({ error: 'File deletion is not configured. Set Cloudinary credentials on the server.' })
+  }
+
+  const file = await UploadedFile.findById(id)
+  if (!file) return response.status(404).json({ error: 'File not found.' })
+
+  try {
+    await cloudinary.uploader.destroy(file.publicId, {
+      resource_type: file.resourceType,
+    })
+  } catch (error) {
+    console.error('Cloudinary file deletion failed.', error)
+    return response.status(502).json({ error: 'Cloudinary could not delete this file.' })
+  }
+
+  await file.deleteOne()
+  return response.status(204).end()
+})
+
 app.use('/api', (_request, response) => {
   response.status(404).json({ error: 'API route not found.' })
 })
 
 app.use((error, _request, response, next) => {
+  if (error instanceof multer.MulterError) {
+    const message = error.code === 'LIMIT_FILE_SIZE'
+      ? 'File must be 10 MB or smaller.'
+      : 'Upload must contain one file and at most two short text fields.'
+    return response.status(400).json({ error: message })
+  }
   if (error instanceof SyntaxError && 'body' in error) {
     return response.status(400).json({ error: 'Request body must contain valid JSON.' })
   }

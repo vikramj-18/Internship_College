@@ -1,9 +1,18 @@
 import { useEffect, useMemo, useState } from 'react'
-import { createTask, deleteTask, getTasks, updateTask } from '../frontend/api.js'
+import {
+  createTask,
+  deleteFile,
+  deleteTask,
+  getFiles,
+  getTasks,
+  updateFile,
+  updateTask,
+  uploadFile,
+} from '../frontend/api.js'
 import './App.css'
 
 const SETTINGS_KEY = 'pulseworks-preferences'
-const ROUTES = ['tasks', 'analytics', 'settings']
+const ROUTES = ['tasks', 'analytics', 'files', 'settings']
 
 const defaultSettings = {
   emailUpdates: true,
@@ -39,6 +48,13 @@ function readSettings() {
   }
 }
 
+function formatFileSize(bytes) {
+  if (!Number.isFinite(bytes) || bytes < 0) return 'Unknown size'
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
 function Icon({ name, size = 20, className }) {
   const common = {
     'aria-hidden': true,
@@ -56,6 +72,7 @@ function Icon({ name, size = 20, className }) {
   const paths = {
     tasks: <><rect x="4" y="4" width="16" height="16" rx="3" /><path d="m8 12 2.3 2.3L16 8.8" /></>,
     analytics: <><path d="M4 19V5" /><path d="M4 19h16" /><path d="m7 15 3-4 3 2 5-7" /></>,
+    files: <><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H10l2 2h6.5A1.5 1.5 0 0 1 20 7.5v10a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5v-12Z" /><path d="M4 9h16" /></>,
     settings: <><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z" /><path d="m19.4 15 .1.1 1.2.9-1.2 2.1-1.4-.5a8 8 0 0 1-1.7 1l-.2 1.5h-2.4l-.3-1.5a8 8 0 0 1-1.8-1l-1.4.5-1.2-2.1 1.2-.9a7 7 0 0 1 0-2l-1.2-.9 1.2-2.1 1.4.5a8 8 0 0 1 1.8-1l.3-1.5h2.4l.2 1.5a8 8 0 0 1 1.7 1l1.4-.5 1.2 2.1-1.2.9a7 7 0 0 1 0 2Z" transform="translate(-1 -1) scale(.96)" /></>,
     search: <><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 4 4" /></>,
     bell: <><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" /><path d="M10 21h4" /></>,
@@ -75,14 +92,23 @@ function Icon({ name, size = 20, className }) {
 function App() {
   const [route, setRoute] = useState(getRoute)
   const [tasks, setTasks] = useState([])
+  const [files, setFiles] = useState([])
   const [loading, setLoading] = useState(true)
+  const [filesLoading, setFilesLoading] = useState(false)
   const [loadError, setLoadError] = useState('')
+  const [filesLoadError, setFilesLoadError] = useState('')
   const [actionError, setActionError] = useState('')
+  const [fileActionError, setFileActionError] = useState('')
   const [refreshKey, setRefreshKey] = useState(0)
+  const [filesRefreshKey, setFilesRefreshKey] = useState(0)
   const [filter, setFilter] = useState('all')
   const [search, setSearch] = useState('')
   const [newTaskTitle, setNewTaskTitle] = useState('')
   const [savingTask, setSavingTask] = useState(false)
+  const [uploadingFile, setUploadingFile] = useState(false)
+  const [editingFileId, setEditingFileId] = useState('')
+  const [editingFileName, setEditingFileName] = useState('')
+  const [editingFileDescription, setEditingFileDescription] = useState('')
   const [settings, setSettings] = useState(readSettings)
   const [settingsMessage, setSettingsMessage] = useState('')
   const formattedDate = new Intl.DateTimeFormat('en-US', {
@@ -154,6 +180,33 @@ function App() {
     return () => controller.abort()
   }, [refreshKey])
 
+  useEffect(() => {
+    if (route !== 'files') return undefined
+
+    const controller = new AbortController()
+    async function fetchFiles() {
+      setFilesLoading(true)
+      setFilesLoadError('')
+      try {
+        const data = await getFiles({ signal: controller.signal })
+        if (!Array.isArray(data)) {
+          throw new Error('File service returned an unexpected response shape.')
+        }
+        setFiles(data)
+      } catch (error) {
+        if (error.name !== 'AbortError') {
+          console.error('Could not load files from the API.', error)
+          setFilesLoadError('Files could not be loaded. Check your connection and try again.')
+        }
+      } finally {
+        if (!controller.signal.aborted) setFilesLoading(false)
+      }
+    }
+
+    fetchFiles()
+    return () => controller.abort()
+  }, [filesRefreshKey, route])
+
   const completedCount = tasks.filter((task) => task.completed).length
   const openCount = tasks.length - completedCount
   const progress = tasks.length ? Math.round((completedCount / tasks.length) * 100) : 0
@@ -214,6 +267,62 @@ function App() {
     }
   }
 
+  async function handleFileUpload(event) {
+    event.preventDefault()
+    const form = event.currentTarget
+    const formData = new FormData(form)
+
+    setUploadingFile(true)
+    setFileActionError('')
+    try {
+      const file = await uploadFile(formData)
+      setFiles((currentFiles) => [file, ...currentFiles])
+      form.reset()
+    } catch (error) {
+      console.error('Could not upload file.', error)
+      setFileActionError(error.message || 'That file could not be uploaded. Please try again.')
+    } finally {
+      setUploadingFile(false)
+    }
+  }
+
+  function startEditingFile(file) {
+    setEditingFileId(file.id)
+    setEditingFileName(file.name)
+    setEditingFileDescription(file.description ?? '')
+    setFileActionError('')
+  }
+
+  async function handleUpdateFile(event, fileId) {
+    event.preventDefault()
+    setFileActionError('')
+    try {
+      const updatedFile = await updateFile(fileId, {
+        name: editingFileName,
+        description: editingFileDescription,
+      })
+      setFiles((currentFiles) =>
+        currentFiles.map((file) => file.id === fileId ? updatedFile : file),
+      )
+      setEditingFileId('')
+    } catch (error) {
+      console.error('Could not update file details.', error)
+      setFileActionError(error.message || 'File details could not be updated. Please try again.')
+    }
+  }
+
+  async function handleDeleteFile(file) {
+    if (!window.confirm(`Permanently delete "${file.name}" from Cloudinary and this workspace?`)) return
+    setFileActionError('')
+    try {
+      await deleteFile(file.id)
+      setFiles((currentFiles) => currentFiles.filter((currentFile) => currentFile.id !== file.id))
+    } catch (error) {
+      console.error('Could not delete file.', error)
+      setFileActionError(error.message || 'That file could not be deleted. Please try again.')
+    }
+  }
+
   function saveSettings(nextSettings) {
     setSettings(nextSettings)
     try {
@@ -228,6 +337,7 @@ function App() {
   const pageTitles = {
     tasks: ['Tasks', 'Plan, track, and get things done.'],
     analytics: ['Analytics', 'A clearer view of your team’s momentum.'],
+    files: ['Files', 'Upload, organize, and share your workspace files.'],
     settings: ['Settings', 'Make PulseWorks feel like your workspace.'],
   }
 
@@ -260,6 +370,7 @@ function App() {
               <Icon name={item} size={19} />
               <span>{item.charAt(0).toUpperCase() + item.slice(1)}</span>
               {item === 'tasks' && <span className="nav-count">{tasks.length || '—'}</span>}
+              {item === 'files' && files.length > 0 && <span className="nav-count">{files.length}</span>}
               {item === 'analytics' && <Icon className="nav-chevron" name="chevron" size={15} />}
             </a>
           ))}
@@ -452,6 +563,103 @@ function App() {
                 </div>
               </section>
             </>
+          )}
+
+          {route === 'files' && (
+            <section className="files-layout">
+              <section className="file-upload-panel" aria-labelledby="file-upload-title">
+                <div className="panel-heading">
+                  <div>
+                    <div className="panel-title-row"><h2 id="file-upload-title">Upload a file</h2></div>
+                    <p>Files are securely uploaded to Cloudinary and linked from your workspace.</p>
+                  </div>
+                  <span className="chart-period">MAX 10 MB</span>
+                </div>
+                <form className="file-upload-form" onSubmit={handleFileUpload}>
+                  <label className="file-picker">
+                    <span>Choose a file</span>
+                    <input aria-label="Choose a file to upload" name="file" required type="file" />
+                  </label>
+                  <label className="file-field">
+                    <span>Display name <small>Optional</small></span>
+                    <input maxLength={200} name="name" placeholder="Use the original filename" />
+                  </label>
+                  <label className="file-field">
+                    <span>Description <small>Optional</small></span>
+                    <input maxLength={500} name="description" placeholder="Add a short description" />
+                  </label>
+                  <button className="primary-button" disabled={uploadingFile} type="submit">
+                    <Icon name="plus" size={15} /> {uploadingFile ? 'Uploading...' : 'Upload file'}
+                  </button>
+                </form>
+                <p className="file-storage-note">Cloudinary credentials must be configured on the server. Maximum upload size is 10 MB.</p>
+              </section>
+
+              <section className="files-panel" aria-labelledby="files-list-title">
+                <div className="panel-heading">
+                  <div>
+                    <div className="panel-title-row"><h2 id="files-list-title">Workspace files</h2><span className="task-total">{filesLoading ? '...' : files.length}</span></div>
+                    <p>Open a file, edit its details, or remove it from Cloudinary and MongoDB.</p>
+                  </div>
+                </div>
+                {fileActionError && <p className="task-action-error" role="alert">{fileActionError}</p>}
+                {filesLoading && <div className="task-state" aria-live="polite"><span className="spinner" /><p>Loading your files...</p></div>}
+                {!filesLoading && filesLoadError && (
+                  <div className="task-state error-state" role="alert">
+                    <span className="state-symbol">!</span>
+                    <p>{filesLoadError}</p>
+                    <button className="text-button" onClick={() => setFilesRefreshKey((key) => key + 1)} type="button">Try again</button>
+                  </div>
+                )}
+                {!filesLoading && !filesLoadError && files.length === 0 && (
+                  <div className="task-state">
+                    <span className="state-symbol"><Icon name="files" size={19} /></span>
+                    <p>No files yet. Upload one to get started.</p>
+                  </div>
+                )}
+                {!filesLoading && !filesLoadError && files.length > 0 && (
+                  <ul className="file-list">
+                    {files.map((file) => (
+                      <li className="file-row" key={file.id}>
+                        {editingFileId === file.id ? (
+                          <form className="file-edit-form" onSubmit={(event) => handleUpdateFile(event, file.id)}>
+                            <label className="file-field">
+                              <span>Display name</span>
+                              <input autoFocus maxLength={200} onChange={(event) => setEditingFileName(event.target.value)} required value={editingFileName} />
+                            </label>
+                            <label className="file-field">
+                              <span>Description</span>
+                              <input maxLength={500} onChange={(event) => setEditingFileDescription(event.target.value)} value={editingFileDescription} />
+                            </label>
+                            <div className="file-row-actions">
+                              <button className="primary-button" type="submit">Save</button>
+                              <button className="secondary-button" onClick={() => setEditingFileId('')} type="button">Cancel</button>
+                            </div>
+                          </form>
+                        ) : (
+                          <>
+                            <span className="file-type-icon"><Icon name="files" size={18} /></span>
+                            <div className="file-copy">
+                              <a href={file.url} rel="noreferrer" target="_blank">{file.name}</a>
+                              <span>{file.originalName} · {formatFileSize(file.bytes)} · {file.mimeType}</span>
+                              {file.description && <p>{file.description}</p>}
+                            </div>
+                            <div className="file-row-actions">
+                              <button className="secondary-button" onClick={() => startEditingFile(file)} type="button">Edit</button>
+                              <button className="file-delete-button" onClick={() => handleDeleteFile(file)} type="button">Delete</button>
+                            </div>
+                          </>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <div className="panel-footer">
+                  <span>{filesLoading ? 'Loading files' : `${files.length} ${files.length === 1 ? 'file' : 'files'} in workspace`}</span>
+                  <span>Stored in Cloudinary</span>
+                </div>
+              </section>
+            </section>
           )}
 
           {route === 'analytics' && (

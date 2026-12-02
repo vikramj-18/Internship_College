@@ -24,6 +24,16 @@ MONGODB_URI=mongodb+srv://<username>:<password>@<cluster>/pulseworks
 
 The provided `.env.example` shows the expected format. Keep your real connection string in `.env`; it is ignored by Git.
 
+Add your Cloudinary credentials to the same `.env` file to enable uploads:
+
+```env
+CLOUDINARY_CLOUD_NAME=your-cloud-name
+CLOUDINARY_API_KEY=your-api-key
+CLOUDINARY_API_SECRET=your-api-secret
+```
+
+These credentials stay on the backend and must never be added to frontend code or committed. Uploads accept one file up to 10 MB. Cloudinary stores the file, and MongoDB stores its secure URL and metadata.
+
 ```sh
 npm run server
 ```
@@ -54,8 +64,16 @@ Keep deployment credentials out of source control.
 | `PUT` | `/api/tasks/:id` | Replace a task |
 | `PATCH` | `/api/tasks/:id` | Update selected task fields |
 | `DELETE` | `/api/tasks/:id` | Delete a task |
+| `GET` | `/api/files` | List uploaded files |
+| `GET` | `/api/files/:id` | Read uploaded file metadata |
+| `POST` | `/api/files` | Upload a file using multipart field `file` |
+| `PUT` | `/api/files/:id` | Replace file metadata (`name`, `description`) |
+| `PATCH` | `/api/files/:id` | Update selected file metadata |
+| `DELETE` | `/api/files/:id` | Delete the Cloudinary asset and MongoDB record |
 
 Tasks use `{ "id": 1, "title": "Example", "completed": false, "userId": 1 }`. Creating a task requires a non-empty `title`; `completed` defaults to `false` and `userId` defaults to `1`. Replacing a task with `PUT` requires all fields except `id`.
+
+File uploads optionally accept `name` and `description` multipart fields. Updating a file changes its display name and description; the uploaded asset remains in Cloudinary.
 
 Run the frontend checks with:
 
