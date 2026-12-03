@@ -24,6 +24,22 @@ MONGODB_URI=mongodb+srv://<username>:<password>@<cluster>/pulseworks
 
 The provided `.env.example` shows the expected format. Keep your real connection string in `.env`; it is ignored by Git.
 
+Set `JWT_SECRET` to a unique random value of at least 32 characters. Generate one in PowerShell with:
+
+```powershell
+node -e "console.log(require('node:crypto').randomBytes(48).toString('base64url'))"
+```
+
+Copy the output into `.env` as `JWT_SECRET=...`. The API refuses to start without a valid secret. Sign-in uses a seven-day, HTTP-only, same-site cookie; passwords are hashed with bcrypt. Registration and login are rate limited.
+
+## Roles and admin bootstrap
+
+Every new account is a `member` by default. Members can manage their own tasks and files. Admins can manage user roles and access all tasks and files.
+
+To bootstrap the first admin, set `ADMIN_EMAIL` to the admin account email and `ADMIN_BOOTSTRAP_TOKEN` to a separate random value of at least 32 characters in the server `.env`. Both settings are required together. Register using that email and supply the token in the optional admin bootstrap field. This token is checked only for the configured email, and bootstrap is refused once an admin exists. Subsequent public registrations always create members. Admins can promote/demote accounts from the Admin page; the configured bootstrap admin and the last remaining admin cannot be demoted.
+
+Generate the bootstrap token with the same `node:crypto` command, but use a different value from `JWT_SECRET`.
+
 Add your Cloudinary credentials to the same `.env` file to enable uploads:
 
 ```env
@@ -34,6 +50,10 @@ CLOUDINARY_API_SECRET=your-api-secret
 
 These credentials stay on the backend and must never be added to frontend code or committed. Uploads accept one file up to 10 MB. Cloudinary stores the file, and MongoDB stores its secure URL and metadata.
 
+## Authentication
+
+Users can register with an email address and a password of at least 8 characters (up to bcrypt's 72-byte limit), then sign in and sign out from the dashboard. Tasks and file records are scoped to the signed-in account. Existing records without an owner are assigned to the first account that registers or signs in after this update.
+
 ```sh
 npm run server
 ```
@@ -42,7 +62,7 @@ npm run server
 npm run dev
 ```
 
-Vite proxies `/api` requests to `http://localhost:3000`. Task changes are stored in the `pulseworks` database and persist when the API process restarts. The first API startup seeds the database with the example tasks if the task collection is empty.
+Vite proxies `/api` requests to `http://localhost:3000`. Task changes are stored in the `pulseworks` database and persist when the API process restarts. The first account to register or sign in receives the example tasks if the database has no tasks yet.
 
 The server loads `MONGODB_URI` from `.env` and defaults to `mongodb://127.0.0.1:27017/pulseworks` when it is unset. You can also override it in the shell. For example, in PowerShell:
 
@@ -58,6 +78,12 @@ Keep deployment credentials out of source control.
 | Method | Route | Description |
 | --- | --- | --- |
 | `GET` | `/api/health` | Check API availability |
+| `POST` | `/api/auth/register` | Create an account and sign in |
+| `POST` | `/api/auth/login` | Sign in |
+| `POST` | `/api/auth/logout` | Sign out |
+| `GET` | `/api/auth/me` | Get the signed-in account |
+| `GET` | `/api/admin/users` | Admin-only list of user accounts and roles |
+| `PATCH` | `/api/admin/users/:id/role` | Admin-only role change (`admin` or `member`) |
 | `GET` | `/api/tasks` | List tasks |
 | `GET` | `/api/tasks/:id` | Read one task |
 | `POST` | `/api/tasks` | Create a task |

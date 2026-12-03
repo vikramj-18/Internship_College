@@ -4,6 +4,7 @@ async function request(method, path, body, signal) {
   const options = {
     method,
     headers: { Accept: 'application/json' },
+    credentials: 'include',
     signal,
   }
 
@@ -26,7 +27,9 @@ async function request(method, path, body, signal) {
 
   const data = await response.json()
   if (!response.ok) {
-    throw new Error(data.error ?? `API request failed with HTTP ${response.status}.`)
+    const error = new Error(data.error ?? `API request failed with HTTP ${response.status}.`)
+    error.status = response.status
+    throw error
   }
 
   return data
@@ -40,6 +43,12 @@ export const api = {
   delete: (path) => request('DELETE', path),
 }
 
+export const register = (credentials) => api.post('/auth/register', credentials)
+export const login = (credentials) => api.post('/auth/login', credentials)
+export const logout = () => api.post('/auth/logout', {})
+export const getCurrentUser = () => api.get('/auth/me')
+export const getAdminUsers = () => api.get('/admin/users')
+export const updateUserRole = (userId, role) => api.patch(`/admin/users/${userId}/role`, { role })
 export const getTasks = (options) => api.get('/tasks', options)
 export const createTask = (task) => api.post('/tasks', task)
 export const replaceTask = (taskId, task) => api.put(`/tasks/${taskId}`, task)

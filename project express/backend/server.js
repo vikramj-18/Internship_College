@@ -1,13 +1,30 @@
 import 'dotenv/config'
+import bcrypt from 'bcryptjs'
 import { v2 as cloudinary } from 'cloudinary'
+import cookieParser from 'cookie-parser'
 import express from 'express'
+import { rateLimit } from 'express-rate-limit'
+import jwt from 'jsonwebtoken'
 import mongoose from 'mongoose'
 import multer from 'multer'
+import { Buffer } from 'node:buffer'
+import { timingSafeEqual } from 'node:crypto'
 import process from 'node:process'
 
 const app = express()
 const port = Number(process.env.PORT) || 3000
 const mongoUri = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/pulseworks'
+const jwtSecret = process.env.JWT_SECRET
+const adminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase()
+const adminBootstrapToken = process.env.ADMIN_BOOTSTRAP_TOKEN
+const sessionCookieName = 'pulseworks_session'
+const sessionDurationMs = 7 * 24 * 60 * 60 * 1000
+const sessionCookieOptions = {
+  httpOnly: true,
+  secure: process.env.NODE_ENV === 'production',
+  sameSite: 'strict',
+  path: '/',
+}
 const initialTasks = [
   { id: 1, title: 'Review the team roadmap', completed: false, userId: 1 },
   { id: 2, title: 'Share the weekly project update', completed: true, userId: 2 },
@@ -19,6 +36,7 @@ const initialTasks = [
 
 const taskSchema = new mongoose.Schema({
   id: { type: Number, required: true, unique: true },
+  ownerId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
   title: { type: String, required: true, trim: true, maxlength: 200 },
   completed: { type: Boolean, required: true, default: false },
   userId: { type: Number, required: true, min: 1, default: 1 },
@@ -27,9 +45,17 @@ const taskSchema = new mongoose.Schema({
 const counterSchema = new mongoose.Schema({
   _id: { type: String, required: true },
   sequence: { type: Number, required: true, default: 0 },
+  ownerId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
 }, { versionKey: false })
 
+const userSchema = new mongoose.Schema({
+  email: { type: String, required: true, unique: true, lowercase: true, trim: true, maxlength: 254 },
+  passwordHash: { type: String, required: true, select: false },
+  role: { type: String, enum: ['admin', 'member'], default: 'member', required: true },
+}, { timestamps: true, versionKey: false })
+
 const fileSchema = new mongoose.Schema({
+  ownerId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
   name: { type: String, required: true, trim: true, maxlength: 200 },
   description: { type: String, trim: true, maxlength: 500, default: '' },
   originalName: { type: String, required: true },
@@ -43,6 +69,7 @@ const fileSchema = new mongoose.Schema({
 
 const Task = mongoose.model('Task', taskSchema)
 const Counter = mongoose.model('Counter', counterSchema)
+const User = mongoose.model('User', userSchema)
 const UploadedFile = mongoose.model('UploadedFile', fileSchema)
 
 if (process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET) {
@@ -64,6 +91,15 @@ const fileUpload = multer({
 })
 
 app.use(express.json({ limit: '16kb' }))
+app.use(cookieParser())
+
+const authRateLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { error: 'Too many authentication attempts. Try again in 15 minutes.' },
+})
 
 function validateTaskInput(body, { partial = false } = {}) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
@@ -187,18 +223,265 @@ function getUploadedFileId(value) {
   return mongoose.isObjectIdOrHexString(value) ? value : null
 }
 
+function validateCredentials(body, { allowAdminBootstrapToken = false } = {}) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return { error: 'Request body must be an object.' }
+  }
+
+  const allowedFields = allowAdminBootstrapToken
+    ? ['email', 'password', 'adminBootstrapToken']
+    : ['email', 'password']
+  const unknownFields = Object.keys(body).filter((field) => !allowedFields.includes(field))
+  if (unknownFields.length) {
+    return { error: `Unknown credential field: ${unknownFields.join(', ')}.` }
+  }
+
+  const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return { error: 'Enter a valid email address.' }
+  }
+  if (
+    typeof body.password !== 'string' ||
+    body.password.length < 8 ||
+    Buffer.byteLength(body.password, 'utf8') > 72
+  ) {
+    return { error: 'Password must be at least 8 characters and no more than 72 bytes.' }
+  }
+
+  if (
+    allowAdminBootstrapToken &&
+    body.adminBootstrapToken !== undefined &&
+    (typeof body.adminBootstrapToken !== 'string' || body.adminBootstrapToken.length > 256)
+  ) {
+    return { error: 'Admin bootstrap token is invalid.' }
+  }
+
+  return {
+    value: {
+      email,
+      password: body.password,
+      ...(allowAdminBootstrapToken && { adminBootstrapToken: body.adminBootstrapToken }),
+    },
+  }
+}
+
+function matchesSecret(provided, expected) {
+  if (typeof provided !== 'string' || typeof expected !== 'string') return false
+  const providedBuffer = Buffer.from(provided)
+  const expectedBuffer = Buffer.from(expected)
+  return providedBuffer.length === expectedBuffer.length && timingSafeEqual(providedBuffer, expectedBuffer)
+}
+
+function serializeUser(user) {
+  return { id: user._id.toString(), email: user.email, role: user.role ?? 'member' }
+}
+
+function setSessionCookie(response, user) {
+  const token = jwt.sign(
+    { sub: user._id.toString() },
+    jwtSecret,
+    { algorithm: 'HS256', expiresIn: '7d', issuer: 'pulseworks' },
+  )
+  response.cookie(sessionCookieName, token, {
+    ...sessionCookieOptions,
+    maxAge: sessionDurationMs,
+  })
+}
+
+async function requireAuth(request, response, next) {
+  const token = request.cookies[sessionCookieName]
+  if (!token || !jwtSecret) {
+    return response.status(401).json({ error: 'Sign in to continue.' })
+  }
+
+  try {
+    const payload = jwt.verify(token, jwtSecret, {
+      algorithms: ['HS256'],
+      issuer: 'pulseworks',
+    })
+    if (typeof payload !== 'object' || typeof payload.sub !== 'string' || !mongoose.isObjectIdOrHexString(payload.sub)) {
+      return response.status(401).json({ error: 'Your session is invalid. Sign in again.' })
+    }
+
+    const user = await User.findById(payload.sub).select('_id email role').lean()
+    if (!user) return response.status(401).json({ error: 'Your session is invalid. Sign in again.' })
+    request.user = user
+    return next()
+  } catch (error) {
+    if (error instanceof jwt.JsonWebTokenError || error instanceof jwt.TokenExpiredError) {
+      return response.status(401).json({ error: 'Your session has expired. Sign in again.' })
+    }
+    return next(error)
+  }
+}
+
+function requireRole(role) {
+  return (request, response, next) => {
+    if (request.user.role !== role) {
+      return response.status(403).json({ error: 'You do not have permission to perform this action.' })
+    }
+    return next()
+  }
+}
+
+function resourceAccessFilter(user) {
+  return user.role === 'admin' ? {} : { ownerId: user._id }
+}
+
+async function claimLegacyData(user) {
+  let legacyOwner
+  try {
+    legacyOwner = await Counter.findOneAndUpdate(
+      { _id: 'legacy-owner' },
+      { $setOnInsert: { ownerId: user._id } },
+      { upsert: true, new: true, setDefaultsOnInsert: false },
+    )
+  } catch (error) {
+    if (error.code !== 11000) throw error
+    legacyOwner = await Counter.findById('legacy-owner')
+  }
+
+  if (!legacyOwner?.ownerId) return
+
+  await Promise.all([
+    Task.updateMany({ ownerId: { $exists: false } }, { $set: { ownerId: legacyOwner.ownerId } }),
+    UploadedFile.updateMany({ ownerId: { $exists: false } }, { $set: { ownerId: legacyOwner.ownerId } }),
+  ])
+
+  if (legacyOwner.ownerId.equals(user._id) && await Task.countDocuments() === 0) {
+    await Task.insertMany(initialTasks.map((task) => ({ ...task, ownerId: user._id })))
+    await Counter.findOneAndUpdate(
+      { _id: 'tasks' },
+      { $max: { sequence: initialTasks.length } },
+      { upsert: true, new: true },
+    )
+  }
+}
+
 app.get('/api/health', (_request, response) => {
   response.json({ status: 'ok' })
 })
 
-app.get('/api/tasks', async (_request, response) => {
-  const tasks = await Task.find().sort({ id: 1 }).lean()
+app.post('/api/auth/register', authRateLimit, async (request, response) => {
+  const validation = validateCredentials(request.body, { allowAdminBootstrapToken: true })
+  if (validation.error) return response.status(400).json({ error: validation.error })
+
+  const isConfiguredAdmin = adminEmail && validation.value.email === adminEmail
+  let user
+  if (isConfiguredAdmin) {
+    if (!matchesSecret(validation.value.adminBootstrapToken, adminBootstrapToken)) {
+      return response.status(403).json({ error: 'A valid admin bootstrap token is required for this account.' })
+    }
+
+    if (await User.exists({ role: 'admin' })) {
+      return response.status(409).json({ error: 'The admin account has already been bootstrapped.' })
+    }
+
+    user = await User.findOne({ email: validation.value.email }).select('+passwordHash')
+    if (user) {
+      if (!(await bcrypt.compare(validation.value.password, user.passwordHash))) {
+        return response.status(409).json({ error: 'An account with that email already exists.' })
+      }
+      user.role = 'admin'
+      await user.save()
+    } else {
+      const passwordHash = await bcrypt.hash(validation.value.password, 12)
+      user = await User.create({
+        email: validation.value.email,
+        passwordHash,
+        role: 'admin',
+      })
+    }
+  } else {
+    if (validation.value.adminBootstrapToken !== undefined) {
+      return response.status(400).json({ error: 'Admin bootstrap token can only be used with the configured admin email.' })
+    }
+    const passwordHash = await bcrypt.hash(validation.value.password, 12)
+    user = await User.create({
+      email: validation.value.email,
+      passwordHash,
+      role: 'member',
+    })
+  }
+
+  await claimLegacyData(user)
+  setSessionCookie(response, user)
+  return response.status(201).json({ user: serializeUser(user) })
+})
+
+app.post('/api/auth/login', authRateLimit, async (request, response) => {
+  const validation = validateCredentials(request.body)
+  if (validation.error) return response.status(400).json({ error: validation.error })
+
+  const user = await User.findOne({ email: validation.value.email }).select('+passwordHash')
+  if (!user || !(await bcrypt.compare(validation.value.password, user.passwordHash))) {
+    return response.status(401).json({ error: 'Email or password is incorrect.' })
+  }
+
+  await claimLegacyData(user)
+  setSessionCookie(response, user)
+  return response.json({ user: serializeUser(user) })
+})
+
+app.post('/api/auth/logout', (_request, response) => {
+  response.clearCookie(sessionCookieName, sessionCookieOptions)
+  return response.status(204).end()
+})
+
+app.get('/api/auth/me', requireAuth, (request, response) => {
+  response.json({ user: serializeUser(request.user) })
+})
+
+app.use('/api/admin', requireAuth, requireRole('admin'))
+app.use('/api/tasks', requireAuth)
+app.use('/api/files', requireAuth)
+
+app.get('/api/admin/users', async (_request, response) => {
+  const users = await User.find().select('_id email role createdAt').sort({ createdAt: 1 }).lean()
+  response.json(users.map((user) => ({
+    ...serializeUser(user),
+    createdAt: user.createdAt,
+  })))
+})
+
+app.patch('/api/admin/users/:id/role', async (request, response) => {
+  const id = getUploadedFileId(request.params.id)
+  if (!id) return response.status(400).json({ error: 'Invalid user ID.' })
+  if (
+    !request.body ||
+    typeof request.body !== 'object' ||
+    Array.isArray(request.body) ||
+    Object.keys(request.body).length !== 1 ||
+    !['admin', 'member'].includes(request.body.role)
+  ) {
+    return response.status(400).json({ error: 'Provide a role of admin or member.' })
+  }
+
+  const user = await User.findById(id)
+  if (!user) return response.status(404).json({ error: 'User not found.' })
+
+  if (user.role === 'admin' && request.body.role === 'member') {
+    if (user.email === adminEmail || await User.countDocuments({ role: 'admin' }) <= 1) {
+      return response.status(400).json({ error: 'The configured bootstrap admin and the last admin cannot be demoted.' })
+    }
+  }
+
+  user.role = request.body.role
+  await user.save()
+  return response.json({ user: serializeUser(user) })
+})
+
+app.get('/api/tasks', async (request, response) => {
+  const tasks = await Task.find(resourceAccessFilter(request.user)).sort({ id: 1 }).lean()
   response.json(tasks.map(serializeTask))
 })
 
 app.get('/api/tasks/:id', async (request, response) => {
   const id = getTaskId(request.params.id)
-  const task = id === null ? null : await Task.findOne({ id }).lean()
+  const task = id === null ? null : await Task.findOne({
+    id,
+    ...resourceAccessFilter(request.user),
+  }).lean()
   if (!task) return response.status(404).json({ error: 'Task not found.' })
   return response.json(serializeTask(task))
 })
@@ -217,6 +500,7 @@ app.post('/api/tasks', async (request, response) => {
   )
   const task = await Task.create({
     id: counter.sequence,
+    ownerId: request.user._id,
     title: validation.value.title,
     completed: validation.value.completed ?? false,
     userId: validation.value.userId ?? 1,
@@ -232,7 +516,7 @@ app.put('/api/tasks/:id', async (request, response) => {
   if (validation.error) return response.status(400).json({ error: validation.error })
 
   const task = await Task.findOneAndUpdate(
-    { id },
+    { id, ...resourceAccessFilter(request.user) },
     validation.value,
     { new: true, runValidators: true },
   ).lean()
@@ -248,7 +532,7 @@ app.patch('/api/tasks/:id', async (request, response) => {
   if (validation.error) return response.status(400).json({ error: validation.error })
 
   const task = await Task.findOneAndUpdate(
-    { id },
+    { id, ...resourceAccessFilter(request.user) },
     validation.value,
     { new: true, runValidators: true },
   ).lean()
@@ -260,19 +544,25 @@ app.delete('/api/tasks/:id', async (request, response) => {
   const id = getTaskId(request.params.id)
   if (id === null) return response.status(404).json({ error: 'Task not found.' })
 
-  const task = await Task.findOneAndDelete({ id })
+  const task = await Task.findOneAndDelete({
+    id,
+    ...resourceAccessFilter(request.user),
+  })
   if (!task) return response.status(404).json({ error: 'Task not found.' })
   return response.status(204).end()
 })
 
-app.get('/api/files', async (_request, response) => {
-  const files = await UploadedFile.find().sort({ createdAt: -1 }).lean()
+app.get('/api/files', async (request, response) => {
+  const files = await UploadedFile.find(resourceAccessFilter(request.user)).sort({ createdAt: -1 }).lean()
   response.json(files.map(serializeFile))
 })
 
 app.get('/api/files/:id', async (request, response) => {
   const id = getUploadedFileId(request.params.id)
-  const file = id ? await UploadedFile.findById(id).lean() : null
+  const file = id ? await UploadedFile.findOne({
+    _id: id,
+    ...resourceAccessFilter(request.user),
+  }).lean() : null
   if (!file) return response.status(404).json({ error: 'File not found.' })
   return response.json(serializeFile(file))
 })
@@ -301,6 +591,7 @@ app.post('/api/files', fileUpload.single('file'), async (request, response) => {
 
   try {
     const file = await UploadedFile.create({
+      ownerId: request.user._id,
       name: metadata.value.name ?? request.file.originalname.slice(0, 200),
       description: metadata.value.description ?? '',
       originalName: request.file.originalname,
@@ -331,8 +622,8 @@ app.put('/api/files/:id', async (request, response) => {
   const validation = validateFileMetadata(request.body)
   if (validation.error) return response.status(400).json({ error: validation.error })
 
-  const file = await UploadedFile.findByIdAndUpdate(
-    id,
+  const file = await UploadedFile.findOneAndUpdate(
+    { _id: id, ...resourceAccessFilter(request.user) },
     validation.value,
     { new: true, runValidators: true },
   ).lean()
@@ -347,8 +638,8 @@ app.patch('/api/files/:id', async (request, response) => {
   const validation = validateFileMetadata(request.body, { partial: true })
   if (validation.error) return response.status(400).json({ error: validation.error })
 
-  const file = await UploadedFile.findByIdAndUpdate(
-    id,
+  const file = await UploadedFile.findOneAndUpdate(
+    { _id: id, ...resourceAccessFilter(request.user) },
     validation.value,
     { new: true, runValidators: true },
   ).lean()
@@ -363,7 +654,10 @@ app.delete('/api/files/:id', async (request, response) => {
     return response.status(503).json({ error: 'File deletion is not configured. Set Cloudinary credentials on the server.' })
   }
 
-  const file = await UploadedFile.findById(id)
+  const file = await UploadedFile.findOne({
+    _id: id,
+    ...resourceAccessFilter(request.user),
+  })
   if (!file) return response.status(404).json({ error: 'File not found.' })
 
   try {
@@ -384,6 +678,9 @@ app.use('/api', (_request, response) => {
 })
 
 app.use((error, _request, response, next) => {
+  if (error?.code === 11000 && error.keyPattern?.email) {
+    return response.status(409).json({ error: 'An account with that email already exists.' })
+  }
   if (error instanceof multer.MulterError) {
     const message = error.code === 'LIMIT_FILE_SIZE'
       ? 'File must be 10 MB or smaller.'
@@ -399,11 +696,18 @@ app.use((error, _request, response, next) => {
 })
 
 async function startServer() {
-  await mongoose.connect(mongoUri)
-
-  if (await Task.countDocuments() === 0) {
-    await Task.insertMany(initialTasks)
+  if (!jwtSecret || jwtSecret.length < 32) {
+    throw new Error('Set JWT_SECRET to a random value of at least 32 characters before starting the API.')
   }
+  if (Boolean(adminEmail) !== Boolean(adminBootstrapToken) || (adminBootstrapToken && adminBootstrapToken.length < 32)) {
+    throw new Error('Set both ADMIN_EMAIL and an ADMIN_BOOTSTRAP_TOKEN of at least 32 characters to enable admin bootstrap.')
+  }
+  if (adminEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(adminEmail)) {
+    throw new Error('ADMIN_EMAIL must be a valid email address.')
+  }
+
+  await mongoose.connect(mongoUri)
+  await User.updateMany({ role: { $exists: false } }, { $set: { role: 'member' } })
 
   const highestTask = await Task.findOne().sort({ id: -1 }).select('id').lean()
   await Counter.findOneAndUpdate(

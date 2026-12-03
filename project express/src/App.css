@@ -278,6 +278,143 @@
   font-size: 8px;
 }
 
+.profile-menu-button {
+  border: 0;
+  padding: 5px 0 5px 5px;
+  background: transparent;
+  color: #89869b;
+  font: inherit;
+  font-size: 8px;
+  cursor: pointer;
+}
+
+.profile-menu-button:hover {
+  color: #c45c56;
+}
+
+.auth-page {
+  display: grid;
+  min-height: 100vh;
+  place-items: center;
+  padding: 24px;
+  background:
+    radial-gradient(ellipse at 50% 0, rgba(142, 116, 235, 0.13), transparent 55%),
+    #fbfaff;
+}
+
+.auth-card {
+  width: min(100%, 390px);
+  border: 1px solid #efedf4;
+  border-radius: 14px;
+  padding: 32px;
+  background: #fff;
+  box-shadow: 0 16px 50px rgba(43, 38, 70, 0.08);
+}
+
+.auth-brand {
+  margin-bottom: 30px;
+  padding: 0;
+}
+
+.auth-card h1 {
+  margin: 0;
+  color: #28273d;
+  font-size: 23px;
+  font-weight: 650;
+  letter-spacing: -0.045em;
+}
+
+.auth-subtitle {
+  margin: 7px 0 24px;
+  color: #9290a3;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.auth-form {
+  display: grid;
+  gap: 16px;
+}
+
+.auth-form label {
+  display: grid;
+  gap: 7px;
+  color: #555368;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.auth-form input {
+  width: 100%;
+  min-height: 40px;
+  border: 1px solid #e8e5ef;
+  border-radius: 6px;
+  padding: 0 11px;
+  background: #fff;
+  color: #36344c;
+  font-size: 11px;
+}
+
+.auth-form input:focus {
+  border-color: #9b83ec;
+  outline: 2px solid rgba(118, 88, 223, 0.12);
+}
+
+.auth-field-hint {
+  color: #9997a8;
+  font-size: 8px;
+  font-weight: 400;
+}
+
+.auth-submit {
+  min-height: 40px;
+  margin-top: 2px;
+  font-size: 10px;
+}
+
+.auth-submit:disabled {
+  cursor: wait;
+  opacity: 0.7;
+}
+
+.auth-error {
+  margin: -4px 0 0;
+  color: #c45c56;
+  font-size: 9px;
+  line-height: 1.5;
+}
+
+.auth-switch {
+  margin: 21px 0 0;
+  color: #89879b;
+  font-size: 9px;
+  text-align: center;
+}
+
+.auth-switch button {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: #6b4bd4;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.auth-checking {
+  display: grid;
+  min-height: 140px;
+  justify-items: center;
+  align-content: center;
+  gap: 12px;
+  color: #9290a3;
+}
+
+.auth-checking p {
+  margin: 0;
+  font-size: 10px;
+}
+
 .main-shell {
   min-height: 100vh;
   margin-left: 252px;
@@ -1171,6 +1308,78 @@
   display: grid;
   max-width: 790px;
   gap: 15px;
+}
+
+.admin-users-panel {
+  max-width: 900px;
+}
+
+.admin-user-list {
+  margin: 0 -20px;
+  padding: 0;
+  list-style: none;
+}
+
+.admin-user-row {
+  display: flex;
+  min-height: 65px;
+  align-items: center;
+  gap: 11px;
+  border-top: 1px solid #f2f0f5;
+  padding: 10px 20px;
+}
+
+.admin-user-avatar {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 50%;
+  background: #f0edff;
+  color: #7658df;
+  font-size: 9px;
+  font-weight: 700;
+}
+
+.admin-user-copy {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 4px;
+}
+
+.admin-user-copy strong {
+  overflow: hidden;
+  color: #4b495f;
+  font-size: 9px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.admin-user-copy span {
+  color: #9896a8;
+  font-size: 8px;
+}
+
+.admin-role-select select {
+  min-height: 30px;
+  border: 1px solid #e8e5ef;
+  border-radius: 5px;
+  padding: 0 8px;
+  background: #fff;
+  color: #625e79;
+  font-size: 8px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  clip-path: inset(50%);
 }
 
 .settings-intro {

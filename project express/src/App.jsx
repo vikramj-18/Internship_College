@@ -3,16 +3,22 @@ import {
   createTask,
   deleteFile,
   deleteTask,
+  getAdminUsers,
+  getCurrentUser,
   getFiles,
   getTasks,
+  login,
+  logout,
+  register,
   updateFile,
   updateTask,
+  updateUserRole,
   uploadFile,
 } from '../frontend/api.js'
 import './App.css'
 
 const SETTINGS_KEY = 'pulseworks-preferences'
-const ROUTES = ['tasks', 'analytics', 'files', 'settings']
+const ROUTES = ['tasks', 'analytics', 'files', 'admin', 'settings']
 
 const defaultSettings = {
   emailUpdates: true,
@@ -91,12 +97,23 @@ function Icon({ name, size = 20, className }) {
 
 function App() {
   const [route, setRoute] = useState(getRoute)
+  const [authStatus, setAuthStatus] = useState('checking')
+  const [authUser, setAuthUser] = useState(null)
+  const [authMode, setAuthMode] = useState('login')
+  const [authEmail, setAuthEmail] = useState('')
+  const [authPassword, setAuthPassword] = useState('')
+  const [adminBootstrapToken, setAdminBootstrapToken] = useState('')
+  const [authBusy, setAuthBusy] = useState(false)
+  const [authError, setAuthError] = useState('')
   const [tasks, setTasks] = useState([])
   const [files, setFiles] = useState([])
+  const [adminUsers, setAdminUsers] = useState([])
   const [loading, setLoading] = useState(true)
   const [filesLoading, setFilesLoading] = useState(false)
+  const [adminUsersLoading, setAdminUsersLoading] = useState(false)
   const [loadError, setLoadError] = useState('')
   const [filesLoadError, setFilesLoadError] = useState('')
+  const [adminUsersError, setAdminUsersError] = useState('')
   const [actionError, setActionError] = useState('')
   const [fileActionError, setFileActionError] = useState('')
   const [refreshKey, setRefreshKey] = useState(0)
@@ -132,6 +149,29 @@ function App() {
   }, [])
 
   useEffect(() => {
+    let active = true
+    getCurrentUser()
+      .then(({ user }) => {
+        if (!active) return
+        setAuthUser(user)
+        setAuthStatus('authenticated')
+      })
+      .catch((error) => {
+        if (!active) return
+        setAuthStatus('unauthenticated')
+        if (error.status !== 401) {
+          console.error('Could not check the current session.', error)
+          setAuthError('Could not connect to the authentication service. Check the API and try again.')
+        }
+      })
+
+    return () => {
+      active = false
+    }
+  }, [])
+
+  useEffect(() => {
+    if (authStatus !== 'authenticated') return undefined
     const controller = new AbortController()
 
     async function fetchTasks() {
@@ -178,10 +218,10 @@ function App() {
 
     fetchTasks()
     return () => controller.abort()
-  }, [refreshKey])
+  }, [authStatus, refreshKey])
 
   useEffect(() => {
-    if (route !== 'files') return undefined
+    if (authStatus !== 'authenticated' || route !== 'files') return undefined
 
     const controller = new AbortController()
     async function fetchFiles() {
@@ -205,7 +245,41 @@ function App() {
 
     fetchFiles()
     return () => controller.abort()
-  }, [filesRefreshKey, route])
+  }, [authStatus, filesRefreshKey, route])
+
+  useEffect(() => {
+    if (authStatus !== 'authenticated' || authUser?.role !== 'admin' || route !== 'admin') return undefined
+    let active = true
+
+    Promise.resolve()
+      .then(() => {
+        if (!active) return null
+        setAdminUsersLoading(true)
+        setAdminUsersError('')
+        return getAdminUsers()
+      })
+      .then((users) => {
+        if (active && users) setAdminUsers(users)
+      })
+      .catch((error) => {
+        if (!active) return
+        console.error('Could not load user accounts.', error)
+        setAdminUsersError(error.message || 'User accounts could not be loaded.')
+      })
+      .finally(() => {
+        if (active) setAdminUsersLoading(false)
+      })
+
+    return () => {
+      active = false
+    }
+  }, [authStatus, authUser?.role, route])
+
+  useEffect(() => {
+    if (authStatus === 'authenticated' && authUser?.role !== 'admin' && route === 'admin') {
+      window.location.hash = '#tasks'
+    }
+  }, [authStatus, authUser, route])
 
   const completedCount = tasks.filter((task) => task.completed).length
   const openCount = tasks.length - completedCount
@@ -323,6 +397,61 @@ function App() {
     }
   }
 
+  async function handleAuthentication(event) {
+    event.preventDefault()
+    setAuthBusy(true)
+    setAuthError('')
+    try {
+      const action = authMode === 'register' ? register : login
+      const { user } = await action({
+        email: authEmail,
+        password: authPassword,
+        ...(authMode === 'register' && adminBootstrapToken && { adminBootstrapToken }),
+      })
+      setAuthUser(user)
+      setAuthStatus('authenticated')
+      setAuthPassword('')
+      setAdminBootstrapToken('')
+    } catch (error) {
+      console.error(`Could not ${authMode === 'register' ? 'register' : 'sign in'}.`, error)
+      setAuthError(error.message || 'Authentication failed. Please try again.')
+    } finally {
+      setAuthBusy(false)
+    }
+  }
+
+  async function handleSignOut() {
+    setAuthError('')
+    try {
+      await logout()
+      setAuthUser(null)
+      setTasks([])
+      setFiles([])
+      setAdminUsers([])
+      setAuthStatus('unauthenticated')
+      setAuthMode('login')
+      setAuthPassword('')
+      setAdminBootstrapToken('')
+    } catch (error) {
+      console.error('Could not sign out.', error)
+      setAuthError(error.message || 'Could not sign out. Please try again.')
+    }
+  }
+
+  async function handleRoleChange(userId, role) {
+    setAdminUsersError('')
+    try {
+      const { user } = await updateUserRole(userId, role)
+      setAdminUsers((currentUsers) =>
+        currentUsers.map((currentUser) => currentUser.id === userId ? { ...currentUser, ...user } : currentUser),
+      )
+      if (userId === authUser.id) setAuthUser(user)
+    } catch (error) {
+      console.error('Could not change user role.', error)
+      setAdminUsersError(error.message || 'User role could not be changed.')
+    }
+  }
+
   function saveSettings(nextSettings) {
     setSettings(nextSettings)
     try {
@@ -338,7 +467,32 @@ function App() {
     tasks: ['Tasks', 'Plan, track, and get things done.'],
     analytics: ['Analytics', 'A clearer view of your team’s momentum.'],
     files: ['Files', 'Upload, organize, and share your workspace files.'],
+    admin: ['Admin', 'Manage user roles and workspace access.'],
     settings: ['Settings', 'Make PulseWorks feel like your workspace.'],
+  }
+
+  if (authStatus !== 'authenticated') {
+    return (
+      <AuthScreen
+        busy={authBusy}
+        email={authEmail}
+        error={authError}
+        mode={authMode}
+        onEmailChange={setAuthEmail}
+        onModeChange={(mode) => {
+          setAuthMode(mode)
+          setAuthError('')
+          setAdminBootstrapToken('')
+        }}
+        onPasswordChange={setAuthPassword}
+        onBootstrapTokenChange={setAdminBootstrapToken}
+        bootstrapToken={adminBootstrapToken}
+        password={authPassword}
+        onSubmit={handleAuthentication}
+        password={authPassword}
+        status={authStatus}
+      />
+    )
   }
 
   return (
@@ -360,7 +514,7 @@ function App() {
 
         <p className="nav-section-label">WORKSPACE</p>
         <nav className="sidebar-nav" aria-label="Workspace navigation">
-          {ROUTES.map((item) => (
+          {ROUTES.filter((item) => item !== 'admin' || authUser.role === 'admin').map((item) => (
             <a
               aria-current={route === item ? 'page' : undefined}
               className={`sidebar-link${route === item ? ' selected' : ''}`}
@@ -386,12 +540,12 @@ function App() {
           </button>
         </div>
         <div className="profile-card">
-          <div className="profile-avatar">JD</div>
+          <div className="profile-avatar">{authUser.email.slice(0, 2).toUpperCase()}</div>
           <div className="profile-copy">
-            <strong>Jordan Davis</strong>
-            <span>Workspace owner</span>
+            <strong>{authUser.email}</strong>
+            <span>{authUser.role === 'admin' ? 'Administrator' : 'Member'}</span>
           </div>
-          <span className="profile-menu" aria-hidden="true">•••</span>
+          <button aria-label="Sign out" className="profile-menu-button" onClick={handleSignOut} type="button">Sign out</button>
         </div>
       </aside>
 
@@ -420,7 +574,7 @@ function App() {
               <Icon name="bell" size={19} />
               <span />
             </button>
-            <div className="topbar-avatar">JD</div>
+            <div className="topbar-avatar">{authUser.email.slice(0, 2).toUpperCase()}</div>
           </div>
         </header>
 
@@ -662,6 +816,42 @@ function App() {
             </section>
           )}
 
+          {route === 'admin' && authUser.role === 'admin' && (
+            <section className="settings-section admin-users-panel" aria-labelledby="admin-users-title">
+              <div className="settings-section-heading">
+                <h2 id="admin-users-title">User accounts</h2>
+                <p>Admins can access all workspace tasks and files. Members can access only their own.</p>
+              </div>
+              {adminUsersError && <p className="task-action-error" role="alert">{adminUsersError}</p>}
+              {adminUsersLoading ? (
+                <div className="task-state" aria-live="polite"><span className="spinner" /><p>Loading accounts...</p></div>
+              ) : (
+                <ul className="admin-user-list">
+                  {adminUsers.map((user) => (
+                    <li className="admin-user-row" key={user.id}>
+                      <div className="admin-user-avatar">{user.email.slice(0, 2).toUpperCase()}</div>
+                      <div className="admin-user-copy">
+                        <strong>{user.email}</strong>
+                        <span>{user.id === authUser.id ? 'You' : 'Account'} · joined {new Intl.DateTimeFormat('en', { dateStyle: 'medium' }).format(new Date(user.createdAt))}</span>
+                      </div>
+                      <label className="admin-role-select">
+                        <span className="visually-hidden">Role for {user.email}</span>
+                        <select
+                          disabled={user.id === authUser.id && user.role === 'admin'}
+                          onChange={(event) => handleRoleChange(user.id, event.target.value)}
+                          value={user.role}
+                        >
+                          <option value="member">Member</option>
+                          <option value="admin">Admin</option>
+                        </select>
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
+
           {route === 'analytics' && (
             <section className="analytics-layout">
               <div className="analytics-cards">
@@ -700,9 +890,9 @@ function App() {
           {route === 'settings' && (
             <section className="settings-layout">
               <div className="settings-intro">
-                <div className="settings-avatar">JD</div>
-                <div><h2>Jordan Davis</h2><p>jordan@pulseworks.ai · Workspace owner</p></div>
-                <button className="secondary-button" type="button">Edit profile</button>
+                <div className="settings-avatar">{authUser.email.slice(0, 2).toUpperCase()}</div>
+                <div><h2>{authUser.email}</h2><p>Your private PulseWorks account</p></div>
+                <button className="secondary-button" onClick={handleSignOut} type="button">Sign out</button>
               </div>
               <div className="settings-section">
                 <div className="settings-section-heading"><h2>Preferences</h2><p>Choose how PulseWorks keeps you in the loop.</p></div>
@@ -728,13 +918,106 @@ function App() {
               </div>
               <div className="settings-section api-settings">
                 <div className="settings-section-heading"><h2>Connected data</h2><p>Workspace tasks are managed by your Express API.</p></div>
-                <div className="api-row"><span className={`api-status-dot${loadError ? ' api-status-error' : ''}`} /><div><strong>Local Express API</strong><span>Task data is stored in server memory</span></div><span className={`connected-label${loadError ? ' connection-error' : ''}`}>{loading ? 'Checking' : loadError ? 'Unavailable' : 'Connected'}</span></div>
+                <div className="api-row"><span className={`api-status-dot${loadError ? ' api-status-error' : ''}`} /><div><strong>Express API + MongoDB</strong><span>Your tasks and file records are scoped to this account</span></div><span className={`connected-label${loadError ? ' connection-error' : ''}`}>{loading ? 'Checking' : loadError ? 'Unavailable' : 'Connected'}</span></div>
               </div>
             </section>
           )}
         </main>
       </div>
     </div>
+  )
+}
+
+function AuthScreen({
+  busy,
+  bootstrapToken,
+  email,
+  error,
+  mode,
+  onBootstrapTokenChange,
+  onEmailChange,
+  onModeChange,
+  onPasswordChange,
+  onSubmit,
+  password,
+  status,
+}) {
+  const isRegistering = mode === 'register'
+
+  return (
+    <main className="auth-page">
+      <section aria-labelledby="auth-title" className="auth-card">
+        <a className="brand auth-brand" href="#tasks" aria-label="PulseWorks home">
+          <span className="brand-icon"><Icon name="sparkles" size={19} /></span>
+          <span className="brand-name">pulse<span>works</span><small>AI</small></span>
+        </a>
+        {status === 'checking' ? (
+          <div className="auth-checking" aria-live="polite">
+            <span className="spinner" />
+            <p>Checking your session...</p>
+          </div>
+        ) : (
+          <>
+            <h1 id="auth-title">{isRegistering ? 'Create your account' : 'Welcome back'}</h1>
+            <p className="auth-subtitle">
+              {isRegistering
+                ? 'Sign up to create your private workspace.'
+                : 'Sign in to continue to your workspace.'}
+            </p>
+            <form className="auth-form" onSubmit={onSubmit}>
+              <label>
+                Email address
+                <input
+                  autoComplete="email"
+                  autoFocus
+                  maxLength={254}
+                  onChange={(event) => onEmailChange(event.target.value)}
+                  required
+                  type="email"
+                  value={email}
+                />
+              </label>
+              <label>
+                Password
+                <input
+                  autoComplete={isRegistering ? 'new-password' : 'current-password'}
+                  maxLength={72}
+                  minLength={8}
+                  onChange={(event) => onPasswordChange(event.target.value)}
+                  required
+                  type="password"
+                  value={password}
+                />
+                {isRegistering && <span className="auth-field-hint">Use at least 8 characters.</span>}
+              </label>
+              {isRegistering && (
+                <label>
+                  Admin bootstrap token
+                  <input
+                    autoComplete="off"
+                    maxLength={256}
+                    onChange={(event) => onBootstrapTokenChange(event.target.value)}
+                    value={bootstrapToken}
+                  />
+                  <span className="auth-field-hint">Only required for the configured admin account.</span>
+                </label>
+              )}
+              {error && <p className="auth-error" role="alert">{error}</p>}
+              <button className="primary-button auth-submit" disabled={busy} type="submit">
+                {busy ? 'Please wait...' : isRegistering ? 'Create account' : 'Sign in'}
+              </button>
+            </form>
+            <p className="auth-switch">
+              {isRegistering ? 'Already have an account?' : 'New to PulseWorks?'}
+              {' '}
+              <button onClick={() => onModeChange(isRegistering ? 'login' : 'register')} type="button">
+                {isRegistering ? 'Sign in' : 'Create an account'}
+              </button>
+            </p>
+          </>
+        )}
+      </section>
+    </main>
   )
 }
 
