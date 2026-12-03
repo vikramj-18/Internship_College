@@ -50,6 +50,12 @@ CLOUDINARY_API_SECRET=your-api-secret
 
 These credentials stay on the backend and must never be added to frontend code or committed. Uploads accept one file up to 10 MB. Cloudinary stores the file, and MongoDB stores its secure URL and metadata.
 
+## AI task summaries
+
+Configure `OPENAI_API_KEY` in the server `.env` to enable the on-demand task summary on the Tasks page. `OPENAI_MODEL` is optional and defaults to `gpt-4o-mini`. The API key is used only by the backend and must never be added to frontend code or committed.
+
+Summaries use the signed-in user's accessible tasks (admins can summarize workspace tasks), with at most the 50 newest task IDs sent to OpenAI. Task titles are sent to OpenAI for processing. The endpoint is limited to five requests per authenticated account every 15 minutes; the default rate-limit store is in memory and resets when the server restarts.
+
 ## Authentication
 
 Users can register with an email address and a password of at least 8 characters (up to bcrypt's 72-byte limit), then sign in and sign out from the dashboard. Tasks and file records are scoped to the signed-in account. Existing records without an owner are assigned to the first account that registers or signs in after this update.
@@ -85,6 +91,7 @@ Keep deployment credentials out of source control.
 | `GET` | `/api/admin/users` | Admin-only list of user accounts and roles |
 | `PATCH` | `/api/admin/users/:id/role` | Admin-only role change (`admin` or `member`) |
 | `GET` | `/api/tasks` | List tasks |
+| `POST` | `/api/ai/tasks/summarize` | Generate a rate-limited AI summary of accessible tasks |
 | `GET` | `/api/tasks/:id` | Read one task |
 | `POST` | `/api/tasks` | Create a task |
 | `PUT` | `/api/tasks/:id` | Replace a task |

@@ -733,6 +733,89 @@
   transition: width 200ms ease;
 }
 
+.ai-summary-panel {
+  margin-bottom: 16px;
+  border: 1px solid #e8e2fb;
+  border-radius: 9px;
+  padding: 16px 18px 12px;
+  background: linear-gradient(110deg, #fff, #faf8ff);
+  box-shadow: 0 2px 6px rgba(43, 38, 70, 0.025);
+}
+
+.ai-summary-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.ai-summary-heading .stat-icon {
+  flex: 0 0 auto;
+}
+
+.ai-summary-heading > div {
+  min-width: 0;
+  flex: 1;
+}
+
+.ai-summary-heading h2 {
+  margin: 0;
+  color: #36344c;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.ai-summary-heading p {
+  margin: 5px 0 0;
+  color: #9a98a9;
+  font-size: 9px;
+}
+
+.ai-summary-heading .primary-button {
+  flex: 0 0 auto;
+}
+
+.ai-summary-result {
+  margin: 14px 0 0 42px;
+  border-left: 2px solid #dcd3fb;
+  padding: 2px 0 2px 12px;
+}
+
+.ai-summary-result p {
+  margin: 0;
+  color: #514d69;
+  font-size: 11px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+}
+
+.ai-summary-result span,
+.ai-summary-disclosure,
+.ai-summary-status,
+.ai-summary-error {
+  display: block;
+  margin: 8px 0 0 42px;
+  color: #a09dae;
+  font-size: 8px;
+}
+
+.ai-summary-result span {
+  margin-top: 6px;
+}
+
+.ai-summary-error {
+  color: #c45c56;
+  font-size: 9px;
+}
+
+.ai-summary-status {
+  color: #7658df;
+  font-size: 9px;
+}
+
+.ai-summary-disclosure {
+  margin-top: 10px;
+}
+
 .task-panel,
 .analytics-main-card,
 .settings-section,
@@ -1834,6 +1917,37 @@
 
   .task-panel-tools {
     gap: 4px;
+  }
+
+  .ai-summary-panel {
+    padding: 12px;
+  }
+
+  .ai-summary-heading {
+    gap: 8px;
+  }
+
+  .ai-summary-heading p {
+    line-height: 1.4;
+  }
+
+  .ai-summary-heading .primary-button {
+    min-height: 32px;
+    gap: 4px;
+    padding: 0 8px;
+    font-size: 8px;
+  }
+
+  .ai-summary-heading .primary-button svg {
+    width: 12px;
+    height: 12px;
+  }
+
+  .ai-summary-result,
+  .ai-summary-disclosure,
+  .ai-summary-status,
+  .ai-summary-error {
+    margin-left: 0;
   }
 
   .task-create-form {

@@ -10,6 +10,7 @@ import {
   login,
   logout,
   register,
+  summarizeTasks,
   updateFile,
   updateTask,
   updateUserRole,
@@ -122,6 +123,9 @@ function App() {
   const [search, setSearch] = useState('')
   const [newTaskTitle, setNewTaskTitle] = useState('')
   const [savingTask, setSavingTask] = useState(false)
+  const [taskSummary, setTaskSummary] = useState(null)
+  const [summarizingTasks, setSummarizingTasks] = useState(false)
+  const [taskSummaryError, setTaskSummaryError] = useState('')
   const [uploadingFile, setUploadingFile] = useState(false)
   const [editingFileId, setEditingFileId] = useState('')
   const [editingFileName, setEditingFileName] = useState('')
@@ -298,6 +302,7 @@ function App() {
 
   async function toggleTask(task) {
     setActionError('')
+    setTaskSummary(null)
     try {
       const updatedTask = await updateTask(task.id, { completed: !task.completed })
       setTasks((currentTasks) =>
@@ -318,6 +323,7 @@ function App() {
 
     setSavingTask(true)
     setActionError('')
+    setTaskSummary(null)
     try {
       const task = await createTask({ title })
       setTasks((currentTasks) => [task, ...currentTasks])
@@ -332,12 +338,25 @@ function App() {
 
   async function handleDeleteTask(taskId) {
     setActionError('')
+    setTaskSummary(null)
     try {
       await deleteTask(taskId)
       setTasks((currentTasks) => currentTasks.filter((task) => task.id !== taskId))
     } catch (error) {
       console.error('Could not delete task.', error)
       setActionError('That task could not be deleted. Please try again.')
+    }
+  }
+
+  async function handleSummarizeTasks() {
+    setSummarizingTasks(true)
+    setTaskSummaryError('')
+    try {
+      setTaskSummary(await summarizeTasks())
+    } catch (error) {
+      setTaskSummaryError(error.message || 'Tasks could not be summarized. Please try again.')
+    } finally {
+      setSummarizingTasks(false)
     }
   }
 
@@ -408,6 +427,8 @@ function App() {
         password: authPassword,
         ...(authMode === 'register' && adminBootstrapToken && { adminBootstrapToken }),
       })
+      setTaskSummary(null)
+      setTaskSummaryError('')
       setAuthUser(user)
       setAuthStatus('authenticated')
       setAuthPassword('')
@@ -426,6 +447,8 @@ function App() {
       await logout()
       setAuthUser(null)
       setTasks([])
+      setTaskSummary(null)
+      setTaskSummaryError('')
       setFiles([])
       setAdminUsers([])
       setAuthStatus('unauthenticated')
@@ -622,6 +645,39 @@ function App() {
                   <strong className="stat-number">{loading ? '—' : `${progress}%`}</strong>
                   <div className="mini-progress"><span style={{ width: `${progress}%` }} /></div>
                 </article>
+              </section>
+
+              <section className="ai-summary-panel" aria-labelledby="ai-summary-title">
+                <div className="ai-summary-heading">
+                  <span className="stat-icon purple"><Icon name="sparkles" size={18} /></span>
+                  <div>
+                    <h2 id="ai-summary-title">AI task summary</h2>
+                    <p>A quick snapshot of progress and outstanding work.</p>
+                  </div>
+                  <button
+                    className="primary-button"
+                    disabled={summarizingTasks || loading || tasks.length === 0}
+                    onClick={handleSummarizeTasks}
+                    type="button"
+                  >
+                    <Icon name="sparkles" size={15} />
+                    {summarizingTasks ? 'Summarizing...' : 'Summarize tasks'}
+                  </button>
+                </div>
+                {taskSummaryError && <p className="ai-summary-error" role="alert">{taskSummaryError}</p>}
+                {summarizingTasks && (
+                  <p className="ai-summary-status" aria-live="polite">Reviewing your tasks...</p>
+                )}
+                {taskSummary && (
+                  <div className="ai-summary-result" aria-live="polite">
+                    <p>{taskSummary.summary}</p>
+                    <span>
+                      Based on {taskSummary.taskCount} {taskSummary.taskCount === 1 ? 'task' : 'tasks'}
+                      {taskSummary.truncated ? ' (latest tasks)' : ''}
+                    </span>
+                  </div>
+                )}
+                <p className="ai-summary-disclosure">Task titles are sent to the AI provider configured by your workspace.</p>
               </section>
 
               <section className="task-panel" aria-labelledby="task-list-title">
