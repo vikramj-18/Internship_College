@@ -1,9 +1,12 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { io } from 'socket.io-client'
 import {
   createTask,
   deleteFile,
   deleteTask,
+  getActivity,
   getAdminUsers,
+  getChatMessages,
   getCurrentUser,
   getFiles,
   getTasks,
@@ -19,7 +22,7 @@ import {
 import './App.css'
 
 const SETTINGS_KEY = 'pulseworks-preferences'
-const ROUTES = ['tasks', 'analytics', 'files', 'admin', 'settings']
+const ROUTES = ['tasks', 'activity', 'analytics', 'files', 'admin', 'settings']
 
 const defaultSettings = {
   emailUpdates: true,
@@ -62,6 +65,22 @@ function formatFileSize(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
+function mergeRecords(current, incoming, newestFirst = true) {
+  const records = new Map(current.map((record) => [record.id, record]))
+  incoming.forEach((record) => records.set(record.id, record))
+  const sorted = [...records.values()].sort(
+    (first, second) => new Date(first.createdAt) - new Date(second.createdAt),
+  )
+  return (newestFirst ? sorted.reverse() : sorted).slice(newestFirst ? 0 : -100, newestFirst ? 100 : undefined)
+}
+
+function formatTimestamp(value) {
+  return new Intl.DateTimeFormat('en', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(new Date(value))
+}
+
 function Icon({ name, size = 20, className }) {
   const common = {
     'aria-hidden': true,
@@ -79,6 +98,7 @@ function Icon({ name, size = 20, className }) {
   const paths = {
     tasks: <><rect x="4" y="4" width="16" height="16" rx="3" /><path d="m8 12 2.3 2.3L16 8.8" /></>,
     analytics: <><path d="M4 19V5" /><path d="M4 19h16" /><path d="m7 15 3-4 3 2 5-7" /></>,
+    activity: <><path d="M3 12h4l3-8 4 16 3-8h4" /><path d="M19 12h2" /></>,
     files: <><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H10l2 2h6.5A1.5 1.5 0 0 1 20 7.5v10a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5v-12Z" /><path d="M4 9h16" /></>,
     settings: <><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z" /><path d="m19.4 15 .1.1 1.2.9-1.2 2.1-1.4-.5a8 8 0 0 1-1.7 1l-.2 1.5h-2.4l-.3-1.5a8 8 0 0 1-1.8-1l-1.4.5-1.2-2.1 1.2-.9a7 7 0 0 1 0-2l-1.2-.9 1.2-2.1 1.4.5a8 8 0 0 1 1.8-1l.3-1.5h2.4l.2 1.5a8 8 0 0 1 1.7 1l1.4-.5 1.2 2.1-1.2.9a7 7 0 0 1 0 2Z" transform="translate(-1 -1) scale(.96)" /></>,
     search: <><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 4 4" /></>,
@@ -109,6 +129,17 @@ function App() {
   const [tasks, setTasks] = useState([])
   const [files, setFiles] = useState([])
   const [adminUsers, setAdminUsers] = useState([])
+  const [activityItems, setActivityItems] = useState([])
+  const [chatMessages, setChatMessages] = useState([])
+  const [activityLoading, setActivityLoading] = useState(false)
+  const [activityError, setActivityError] = useState('')
+  const [chatLoading, setChatLoading] = useState(false)
+  const [chatError, setChatError] = useState('')
+  const [chatDraft, setChatDraft] = useState('')
+  const [chatSending, setChatSending] = useState(false)
+  const [socketStatus, setSocketStatus] = useState('connecting')
+  const [connectedCount, setConnectedCount] = useState(0)
+  const [unreadActivities, setUnreadActivities] = useState(0)
   const [loading, setLoading] = useState(true)
   const [filesLoading, setFilesLoading] = useState(false)
   const [adminUsersLoading, setAdminUsersLoading] = useState(false)
@@ -132,6 +163,9 @@ function App() {
   const [editingFileDescription, setEditingFileDescription] = useState('')
   const [settings, setSettings] = useState(readSettings)
   const [settingsMessage, setSettingsMessage] = useState('')
+  const socketRef = useRef(null)
+  const chatListRef = useRef(null)
+  const activeRouteRef = useRef(route)
   const formattedDate = new Intl.DateTimeFormat('en-US', {
     weekday: 'long',
     month: 'long',
@@ -153,11 +187,16 @@ function App() {
   }, [])
 
   useEffect(() => {
+    activeRouteRef.current = route
+  }, [route])
+
+  useEffect(() => {
     let active = true
     getCurrentUser()
       .then(({ user }) => {
         if (!active) return
         setAuthUser(user)
+        setSocketStatus('connecting')
         setAuthStatus('authenticated')
       })
       .catch((error) => {
@@ -173,6 +212,94 @@ function App() {
       active = false
     }
   }, [])
+
+  useEffect(() => {
+    if (authStatus !== 'authenticated') return undefined
+
+    const socket = io({ withCredentials: true })
+    socketRef.current = socket
+
+    socket.on('connect', () => setSocketStatus('connected'))
+    socket.on('disconnect', () => setSocketStatus('disconnected'))
+    socket.on('connect_error', (error) => {
+      console.error('Could not connect to live workspace updates.', error)
+      setSocketStatus('disconnected')
+    })
+    socket.on('activity:new', (activity) => {
+      if (!activity || typeof activity.id !== 'string') return
+      setActivityItems((current) => mergeRecords(current, [activity]))
+      if (activeRouteRef.current !== 'activity') {
+        setUnreadActivities((current) => Math.min(current + 1, 99))
+      }
+    })
+    socket.on('chat:new', (message) => {
+      if (!message || typeof message.id !== 'string') return
+      setChatMessages((current) => mergeRecords(current, [message], false))
+      if (activeRouteRef.current !== 'activity') {
+        setUnreadActivities((current) => Math.min(current + 1, 99))
+      }
+    })
+    socket.on('workspace:presence', (presence) => {
+      if (Number.isInteger(presence?.connected) && presence.connected >= 0) {
+        setConnectedCount(presence.connected)
+      }
+    })
+
+    return () => {
+      socket.removeAllListeners()
+      socket.disconnect()
+      if (socketRef.current === socket) socketRef.current = null
+    }
+  }, [authStatus])
+
+  useEffect(() => {
+    if (authStatus !== 'authenticated' || route !== 'activity') return undefined
+    const controller = new AbortController()
+
+    async function fetchActivity() {
+      setActivityLoading(true)
+      setActivityError('')
+      try {
+        const data = await getActivity({ signal: controller.signal })
+        if (!Array.isArray(data)) throw new Error('Activity service returned an unexpected response shape.')
+        setActivityItems((current) => mergeRecords(current, data))
+      } catch (error) {
+        if (error.name !== 'AbortError') {
+          console.error('Could not load workspace activity.', error)
+          setActivityError('Workspace activity could not be loaded. Check your connection and try again.')
+        }
+      } finally {
+        if (!controller.signal.aborted) setActivityLoading(false)
+      }
+    }
+
+    async function fetchChatMessages() {
+      setChatLoading(true)
+      setChatError('')
+      try {
+        const data = await getChatMessages({ signal: controller.signal })
+        if (!Array.isArray(data)) throw new Error('Chat service returned an unexpected response shape.')
+        setChatMessages((current) => mergeRecords(current, data, false))
+      } catch (error) {
+        if (error.name !== 'AbortError') {
+          console.error('Could not load workspace chat history.', error)
+          setChatError('Chat history could not be loaded. Check your connection and try again.')
+        }
+      } finally {
+        if (!controller.signal.aborted) setChatLoading(false)
+      }
+    }
+
+    fetchActivity()
+    fetchChatMessages()
+    return () => controller.abort()
+  }, [authStatus, route])
+
+  useEffect(() => {
+    if (route === 'activity' && chatListRef.current) {
+      chatListRef.current.scrollTop = chatListRef.current.scrollHeight
+    }
+  }, [chatMessages, route])
 
   useEffect(() => {
     if (authStatus !== 'authenticated') return undefined
@@ -360,6 +487,38 @@ function App() {
     }
   }
 
+  function handleSendChatMessage(event) {
+    event.preventDefault()
+    const text = chatDraft.trim()
+    const socket = socketRef.current
+    if (!text) return
+    if (!socket?.connected) {
+      setChatError('Live chat is not connected. Wait for the connection and try again.')
+      return
+    }
+
+    setChatSending(true)
+    setChatError('')
+    socket.timeout(10_000).emit('chat:send', { text }, (timeoutError, result) => {
+      setChatSending(false)
+      if (timeoutError) {
+        setChatError('The message could not be sent because the live connection timed out.')
+        return
+      }
+      if (result?.error) {
+        setChatError(result.error)
+        return
+      }
+      if (!result?.message) {
+        setChatError('Chat service returned an unexpected response.')
+        return
+      }
+
+      setChatMessages((current) => mergeRecords(current, [result.message], false))
+      setChatDraft('')
+    })
+  }
+
   async function handleFileUpload(event) {
     event.preventDefault()
     const form = event.currentTarget
@@ -451,6 +610,10 @@ function App() {
       setTaskSummaryError('')
       setFiles([])
       setAdminUsers([])
+      setActivityItems([])
+      setChatMessages([])
+      setUnreadActivities(0)
+      setSocketStatus('disconnected')
       setAuthStatus('unauthenticated')
       setAuthMode('login')
       setAuthPassword('')
@@ -488,6 +651,7 @@ function App() {
 
   const pageTitles = {
     tasks: ['Tasks', 'Plan, track, and get things done.'],
+    activity: ['Activity', 'Follow workspace updates and talk with your team.'],
     analytics: ['Analytics', 'A clearer view of your team’s momentum.'],
     files: ['Files', 'Upload, organize, and share your workspace files.'],
     admin: ['Admin', 'Manage user roles and workspace access.'],
@@ -543,10 +707,14 @@ function App() {
               className={`sidebar-link${route === item ? ' selected' : ''}`}
               href={`#${item}`}
               key={item}
+              onClick={() => {
+                if (item === 'activity') setUnreadActivities(0)
+              }}
             >
               <Icon name={item} size={19} />
               <span>{item.charAt(0).toUpperCase() + item.slice(1)}</span>
               {item === 'tasks' && <span className="nav-count">{tasks.length || '—'}</span>}
+              {item === 'activity' && unreadActivities > 0 && <span className="nav-count">{unreadActivities > 9 ? '9+' : unreadActivities}</span>}
               {item === 'files' && files.length > 0 && <span className="nav-count">{files.length}</span>}
               {item === 'analytics' && <Icon className="nav-chevron" name="chevron" size={15} />}
             </a>
@@ -593,9 +761,17 @@ function App() {
               />
               <kbd>⌘ K</kbd>
             </label>
-            <button aria-label="Notifications" className="icon-button notification-button" type="button">
+            <button
+              aria-label={unreadActivities ? `Notifications, ${unreadActivities} unread messages and updates` : 'Notifications'}
+              className="icon-button notification-button"
+              onClick={() => {
+                setUnreadActivities(0)
+                window.location.hash = '#activity'
+              }}
+              type="button"
+            >
               <Icon name="bell" size={19} />
-              <span />
+              {unreadActivities > 0 && <span>{unreadActivities > 9 ? '9+' : unreadActivities}</span>}
             </button>
             <div className="topbar-avatar">{authUser.email.slice(0, 2).toUpperCase()}</div>
           </div>
@@ -617,6 +793,84 @@ function App() {
               )}
             </div>
           </div>
+
+          {route === 'activity' && (
+            <section className="activity-layout" aria-label="Workspace activity and chat">
+              <article className="activity-panel">
+                <div className="activity-panel-heading">
+                  <div>
+                    <h2>Workspace activity</h2>
+                    <p>Recent changes from your team, delivered live.</p>
+                  </div>
+                  <span className={`live-status${socketStatus === 'connected' ? ' is-connected' : ''}`}>
+                    <i />
+                    {socketStatus === 'connected' ? 'Live' : socketStatus === 'connecting' ? 'Connecting' : 'Offline'}
+                  </span>
+                </div>
+                {activityError && <p className="activity-error" role="alert">{activityError}</p>}
+                {activityLoading && activityItems.length === 0 ? (
+                  <div className="activity-empty" aria-live="polite"><span className="spinner" /><p>Loading activity...</p></div>
+                ) : activityItems.length === 0 ? (
+                  <div className="activity-empty"><span className="activity-empty-icon"><Icon name="activity" size={20} /></span><p>No workspace activity yet.</p><span>Task and file changes will show up here.</span></div>
+                ) : (
+                  <ol className="activity-list">
+                    {activityItems.map((activity) => (
+                      <li className="activity-item" key={activity.id}>
+                        <span className={`activity-marker activity-${activity.type.split('.')[0]}`}><Icon name={activity.type.startsWith('task') ? 'tasks' : activity.type.startsWith('file') ? 'files' : 'users'} size={16} /></span>
+                        <div className="activity-item-copy">
+                          <p><strong>{activity.actor.email}</strong> {activity.message}</p>
+                          <time dateTime={activity.createdAt}>{formatTimestamp(activity.createdAt)}</time>
+                        </div>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </article>
+
+              <article className="chat-panel">
+                <div className="activity-panel-heading chat-panel-heading">
+                  <div>
+                    <h2>Workspace chat</h2>
+                    <p>Messages are visible to signed-in workspace members.</p>
+                  </div>
+                  <span className="chat-presence"><i /> {connectedCount} connected</span>
+                </div>
+                {chatError && <p className="activity-error" role="alert">{chatError}</p>}
+                <ol className="chat-message-list" aria-label="Chat messages" aria-live="polite" ref={chatListRef}>
+                  {chatLoading && chatMessages.length === 0 ? (
+                    <li className="chat-empty">Loading chat history...</li>
+                  ) : chatMessages.length === 0 ? (
+                    <li className="chat-empty">No messages yet. Start the conversation.</li>
+                  ) : chatMessages.map((message) => (
+                    <li className={`chat-message${message.sender.id === authUser.id ? ' is-own-message' : ''}`} key={message.id}>
+                      <div className="chat-message-meta">
+                        <strong>{message.sender.id === authUser.id ? 'You' : message.sender.email}</strong>
+                        <time dateTime={message.createdAt}>{formatTimestamp(message.createdAt)}</time>
+                      </div>
+                      <p>{message.text}</p>
+                    </li>
+                  ))}
+                </ol>
+                <form className="chat-compose-form" onSubmit={handleSendChatMessage}>
+                  <label className="visually-hidden" htmlFor="chat-message">Message your workspace</label>
+                  <textarea
+                    id="chat-message"
+                    maxLength={1000}
+                    onChange={(event) => setChatDraft(event.target.value)}
+                    placeholder="Write a message..."
+                    rows={2}
+                    value={chatDraft}
+                  />
+                  <div className="chat-compose-footer">
+                    <span>{chatDraft.length}/1000</span>
+                    <button className="primary-button" disabled={!chatDraft.trim() || chatSending || socketStatus !== 'connected'} type="submit">
+                      {chatSending ? 'Sending...' : 'Send message'}
+                    </button>
+                  </div>
+                </form>
+              </article>
+            </section>
+          )}
 
           {route === 'tasks' && (
             <>

@@ -60,6 +60,8 @@ Summaries use the signed-in user's accessible tasks (admins can summarize worksp
 
 Users can register with an email address and a password of at least 8 characters (up to bcrypt's 72-byte limit), then sign in and sign out from the dashboard. Tasks and file records are scoped to the signed-in account. Existing records without an owner are assigned to the first account that registers or signs in after this update.
 
+Signed-in members can also open **Activity** to follow task and file changes and use the shared workspace chat. Activity and chat history are stored in MongoDB and are visible to every authenticated workspace account. Socket.io authenticates connections using the same HTTP-only session cookie as the API; chat messages are limited to 1,000 characters and 20 messages per account per minute. The Vite development server proxies the Socket.io websocket to the API.
+
 ```sh
 npm run server
 ```
@@ -88,6 +90,8 @@ Keep deployment credentials out of source control.
 | `POST` | `/api/auth/login` | Sign in |
 | `POST` | `/api/auth/logout` | Sign out |
 | `GET` | `/api/auth/me` | Get the signed-in account |
+| `GET` | `/api/activity` | Read the latest authenticated workspace activity (up to 100 items) |
+| `GET` | `/api/chat/messages` | Read the latest authenticated workspace chat messages (up to 100 items) |
 | `GET` | `/api/admin/users` | Admin-only list of user accounts and roles |
 | `PATCH` | `/api/admin/users/:id/role` | Admin-only role change (`admin` or `member`) |
 | `GET` | `/api/tasks` | List tasks |
@@ -107,6 +111,8 @@ Keep deployment credentials out of source control.
 Tasks use `{ "id": 1, "title": "Example", "completed": false, "userId": 1 }`. Creating a task requires a non-empty `title`; `completed` defaults to `false` and `userId` defaults to `1`. Replacing a task with `PUT` requires all fields except `id`.
 
 File uploads optionally accept `name` and `description` multipart fields. Updating a file changes its display name and description; the uploaded asset remains in Cloudinary.
+
+Socket.io uses the same authenticated session cookie. Clients receive `activity:new`, `chat:new`, and `workspace:presence` events; send a chat message with `chat:send` and an acknowledgement callback.
 
 Run the frontend checks with:
 

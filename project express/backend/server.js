@@ -9,9 +9,13 @@ import mongoose from 'mongoose'
 import multer from 'multer'
 import { Buffer } from 'node:buffer'
 import { timingSafeEqual } from 'node:crypto'
+import { createServer } from 'node:http'
 import process from 'node:process'
+import { Server } from 'socket.io'
 
 const app = express()
+const httpServer = createServer(app)
+const io = new Server(httpServer)
 const port = Number(process.env.PORT) || 3000
 const mongoUri = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/pulseworks'
 const jwtSecret = process.env.JWT_SECRET
@@ -70,10 +74,26 @@ const fileSchema = new mongoose.Schema({
   mimeType: { type: String, required: true },
 }, { timestamps: true, versionKey: false })
 
+const activitySchema = new mongoose.Schema({
+  actorId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+  actorEmail: { type: String, required: true, maxlength: 254 },
+  type: { type: String, required: true, maxlength: 64 },
+  message: { type: String, required: true, maxlength: 500 },
+}, { timestamps: true, versionKey: false })
+
+const chatMessageSchema = new mongoose.Schema({
+  senderId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+  senderEmail: { type: String, required: true, maxlength: 254 },
+  text: { type: String, required: true, maxlength: 1000 },
+}, { timestamps: true, versionKey: false })
+
 const Task = mongoose.model('Task', taskSchema)
 const Counter = mongoose.model('Counter', counterSchema)
 const User = mongoose.model('User', userSchema)
 const UploadedFile = mongoose.model('UploadedFile', fileSchema)
+const Activity = mongoose.model('Activity', activitySchema)
+const ChatMessage = mongoose.model('ChatMessage', chatMessageSchema)
+const chatRateLimits = new Map()
 
 if (process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET) {
   cloudinary.config({
@@ -287,6 +307,39 @@ function serializeUser(user) {
   return { id: user._id.toString(), email: user.email, role: user.role ?? 'member' }
 }
 
+function serializeActivity(activity) {
+  return {
+    id: activity._id.toString(),
+    type: activity.type,
+    message: activity.message,
+    actor: { id: activity.actorId.toString(), email: activity.actorEmail },
+    createdAt: activity.createdAt,
+  }
+}
+
+function serializeChatMessage(message) {
+  return {
+    id: message._id.toString(),
+    text: message.text,
+    sender: { id: message.senderId.toString(), email: message.senderEmail },
+    createdAt: message.createdAt,
+  }
+}
+
+async function recordActivity(actor, type, message) {
+  try {
+    const activity = await Activity.create({
+      actorId: actor._id,
+      actorEmail: actor.email,
+      type,
+      message,
+    })
+    io.to('workspace').emit('activity:new', serializeActivity(activity))
+  } catch (error) {
+    console.error('Could not record workspace activity.', error)
+  }
+}
+
 function setSessionCookie(response, user) {
   const token = jwt.sign(
     { sub: user._id.toString() },
@@ -325,6 +378,91 @@ async function requireAuth(request, response, next) {
     return next(error)
   }
 }
+
+io.use(async (socket, next) => {
+  const sessionCookie = socket.request.headers.cookie
+    ?.split(';')
+    .map((cookie) => cookie.trim())
+    .find((cookie) => cookie.startsWith(`${sessionCookieName}=`))
+  const token = sessionCookie?.slice(sessionCookieName.length + 1)
+  if (!token || !jwtSecret) return next(new Error('Sign in to connect.'))
+
+  try {
+    const payload = jwt.verify(token, jwtSecret, {
+      algorithms: ['HS256'],
+      issuer: 'pulseworks',
+    })
+    if (typeof payload !== 'object' || typeof payload.sub !== 'string' || !mongoose.isObjectIdOrHexString(payload.sub)) {
+      return next(new Error('Your session is invalid. Sign in again.'))
+    }
+
+    const user = await User.findById(payload.sub).select('_id email role').lean()
+    if (!user) return next(new Error('Your session is invalid. Sign in again.'))
+    socket.data.user = user
+    return next()
+  } catch (error) {
+    if (error instanceof jwt.JsonWebTokenError || error instanceof jwt.TokenExpiredError) {
+      return next(new Error('Your session has expired. Sign in again.'))
+    }
+    console.error('Could not authenticate a Socket.io connection.', error)
+    return next(new Error('Could not authenticate the live connection.'))
+  }
+})
+
+io.on('connection', (socket) => {
+  socket.join('workspace')
+  const publishPresence = () => {
+    const connected = io.sockets.adapter.rooms.get('workspace')?.size ?? 0
+    io.to('workspace').emit('workspace:presence', { connected })
+  }
+  publishPresence()
+
+  socket.on('chat:send', async (payload, acknowledge) => {
+    const reply = typeof acknowledge === 'function' ? acknowledge : () => {}
+    if (
+      !payload ||
+      typeof payload !== 'object' ||
+      Array.isArray(payload) ||
+      Object.keys(payload).length !== 1 ||
+      typeof payload.text !== 'string'
+    ) {
+      return reply({ error: 'Provide a message as text.' })
+    }
+
+    const text = payload.text.trim()
+    if (!text || text.length > 1000) {
+      return reply({ error: 'Messages must contain 1 to 1000 characters.' })
+    }
+
+    const now = Date.now()
+    const userId = socket.data.user._id.toString()
+    let rateLimit = chatRateLimits.get(userId)
+    if (!rateLimit || now - rateLimit.windowStartedAt >= 60_000) {
+      rateLimit = { windowStartedAt: now, messages: 0 }
+      chatRateLimits.set(userId, rateLimit)
+    }
+    if (rateLimit.messages >= 20) {
+      return reply({ error: 'You are sending messages too quickly. Try again in a minute.' })
+    }
+    rateLimit.messages += 1
+
+    try {
+      const message = await ChatMessage.create({
+        senderId: userId,
+        senderEmail: socket.data.user.email,
+        text,
+      })
+      const serializedMessage = serializeChatMessage(message)
+      io.to('workspace').emit('chat:new', serializedMessage)
+      return reply({ message: serializedMessage })
+    } catch (error) {
+      console.error('Could not save a workspace chat message.', error)
+      return reply({ error: 'Message could not be sent. Please try again.' })
+    }
+  })
+
+  socket.on('disconnect', publishPresence)
+})
 
 function requireRole(role) {
   return (request, response, next) => {
@@ -417,6 +555,7 @@ app.post('/api/auth/register', authRateLimit, async (request, response) => {
 
   await claimLegacyData(user)
   setSessionCookie(response, user)
+  await recordActivity(user, 'member.joined', 'joined the workspace.')
   return response.status(201).json({ user: serializeUser(user) })
 })
 
@@ -443,10 +582,33 @@ app.get('/api/auth/me', requireAuth, (request, response) => {
   response.json({ user: serializeUser(request.user) })
 })
 
+app.use('/api/activity', requireAuth)
+app.use('/api/chat', requireAuth)
 app.use('/api/admin', requireAuth, requireRole('admin'))
 app.use('/api/tasks', requireAuth)
 app.use('/api/files', requireAuth)
 app.use('/api/ai', requireAuth)
+
+function getHistoryLimit(value) {
+  if (value === undefined) return 50
+  if (typeof value !== 'string' || !/^\d+$/.test(value)) return null
+  const limit = Number(value)
+  return Number.isSafeInteger(limit) && limit >= 1 ? Math.min(limit, 100) : null
+}
+
+app.get('/api/activity', async (request, response) => {
+  const limit = getHistoryLimit(request.query.limit)
+  if (limit === null) return response.status(400).json({ error: 'History limit must be a positive integer.' })
+  const activities = await Activity.find().sort({ createdAt: -1 }).limit(limit).lean()
+  return response.json(activities.map(serializeActivity))
+})
+
+app.get('/api/chat/messages', async (request, response) => {
+  const limit = getHistoryLimit(request.query.limit)
+  if (limit === null) return response.status(400).json({ error: 'History limit must be a positive integer.' })
+  const messages = await ChatMessage.find().sort({ createdAt: -1 }).limit(limit).lean()
+  return response.json(messages.map(serializeChatMessage))
+})
 
 app.get('/api/admin/users', async (_request, response) => {
   const users = await User.find().select('_id email role createdAt').sort({ createdAt: 1 }).lean()
@@ -601,6 +763,7 @@ app.post('/api/tasks', async (request, response) => {
     completed: validation.value.completed ?? false,
     userId: validation.value.userId ?? 1,
   })
+  await recordActivity(request.user, 'task.created', `created task “${task.title}”.`)
   return response.status(201).json(serializeTask(task))
 })
 
@@ -611,12 +774,25 @@ app.put('/api/tasks/:id', async (request, response) => {
   const validation = validateTaskInput(request.body)
   if (validation.error) return response.status(400).json({ error: validation.error })
 
+  const filter = { id, ...resourceAccessFilter(request.user) }
+  const existingTask = await Task.findOne(filter).lean()
+  if (!existingTask) return response.status(404).json({ error: 'Task not found.' })
+
   const task = await Task.findOneAndUpdate(
-    { id, ...resourceAccessFilter(request.user) },
+    filter,
     validation.value,
     { new: true, runValidators: true },
   ).lean()
   if (!task) return response.status(404).json({ error: 'Task not found.' })
+  if (task.completed !== existingTask.completed || task.title !== existingTask.title) {
+    const type = task.completed !== existingTask.completed
+      ? task.completed ? 'task.completed' : 'task.reopened'
+      : 'task.updated'
+    const action = type === 'task.completed'
+      ? 'completed'
+      : type === 'task.reopened' ? 'reopened' : 'updated'
+    await recordActivity(request.user, type, `${action} task “${task.title}”.`)
+  }
   return response.json(serializeTask(task))
 })
 
@@ -627,12 +803,25 @@ app.patch('/api/tasks/:id', async (request, response) => {
   const validation = validateTaskInput(request.body, { partial: true })
   if (validation.error) return response.status(400).json({ error: validation.error })
 
+  const filter = { id, ...resourceAccessFilter(request.user) }
+  const existingTask = await Task.findOne(filter).lean()
+  if (!existingTask) return response.status(404).json({ error: 'Task not found.' })
+
   const task = await Task.findOneAndUpdate(
-    { id, ...resourceAccessFilter(request.user) },
+    filter,
     validation.value,
     { new: true, runValidators: true },
   ).lean()
   if (!task) return response.status(404).json({ error: 'Task not found.' })
+  if (task.completed !== existingTask.completed || task.title !== existingTask.title) {
+    const type = task.completed !== existingTask.completed
+      ? task.completed ? 'task.completed' : 'task.reopened'
+      : 'task.updated'
+    const action = type === 'task.completed'
+      ? 'completed'
+      : type === 'task.reopened' ? 'reopened' : 'updated'
+    await recordActivity(request.user, type, `${action} task “${task.title}”.`)
+  }
   return response.json(serializeTask(task))
 })
 
@@ -645,6 +834,7 @@ app.delete('/api/tasks/:id', async (request, response) => {
     ...resourceAccessFilter(request.user),
   })
   if (!task) return response.status(404).json({ error: 'Task not found.' })
+  await recordActivity(request.user, 'task.deleted', `deleted task “${task.title}”.`)
   return response.status(204).end()
 })
 
@@ -698,6 +888,7 @@ app.post('/api/files', fileUpload.single('file'), async (request, response) => {
       bytes: uploaded.bytes,
       mimeType: request.file.mimetype,
     })
+    await recordActivity(request.user, 'file.uploaded', `uploaded file “${file.name}”.`)
     return response.status(201).json(serializeFile(file))
   } catch (error) {
     try {
@@ -718,12 +909,19 @@ app.put('/api/files/:id', async (request, response) => {
   const validation = validateFileMetadata(request.body)
   if (validation.error) return response.status(400).json({ error: validation.error })
 
+  const filter = { _id: id, ...resourceAccessFilter(request.user) }
+  const existingFile = await UploadedFile.findOne(filter).lean()
+  if (!existingFile) return response.status(404).json({ error: 'File not found.' })
+
   const file = await UploadedFile.findOneAndUpdate(
-    { _id: id, ...resourceAccessFilter(request.user) },
+    filter,
     validation.value,
     { new: true, runValidators: true },
   ).lean()
   if (!file) return response.status(404).json({ error: 'File not found.' })
+  if (file.name !== existingFile.name || file.description !== existingFile.description) {
+    await recordActivity(request.user, 'file.updated', `updated file details for “${file.name}”.`)
+  }
   return response.json(serializeFile(file))
 })
 
@@ -734,12 +932,19 @@ app.patch('/api/files/:id', async (request, response) => {
   const validation = validateFileMetadata(request.body, { partial: true })
   if (validation.error) return response.status(400).json({ error: validation.error })
 
+  const filter = { _id: id, ...resourceAccessFilter(request.user) }
+  const existingFile = await UploadedFile.findOne(filter).lean()
+  if (!existingFile) return response.status(404).json({ error: 'File not found.' })
+
   const file = await UploadedFile.findOneAndUpdate(
-    { _id: id, ...resourceAccessFilter(request.user) },
+    filter,
     validation.value,
     { new: true, runValidators: true },
   ).lean()
   if (!file) return response.status(404).json({ error: 'File not found.' })
+  if (file.name !== existingFile.name || file.description !== existingFile.description) {
+    await recordActivity(request.user, 'file.updated', `updated file details for “${file.name}”.`)
+  }
   return response.json(serializeFile(file))
 })
 
@@ -766,6 +971,7 @@ app.delete('/api/files/:id', async (request, response) => {
   }
 
   await file.deleteOne()
+  await recordActivity(request.user, 'file.deleted', `deleted file “${file.name}”.`)
   return response.status(204).end()
 })
 
@@ -812,7 +1018,7 @@ async function startServer() {
     { upsert: true, new: true },
   )
 
-  app.listen(port, () => {
+  httpServer.listen(port, () => {
     console.log(`PulseWorks API listening at http://localhost:${port}`)
   })
 }
