@@ -1,0 +1,39 @@
+[
+  {
+    "id": "0c279d51-d062-4395-a67e-6f1d6be8c020",
+    "title": "reading books",
+    "description": "read atleast 30 pages",
+    "priority": "Medium",
+    "dueDate": "2026-12-07",
+    "completed": false,
+    "createdAt": "2026-12-07T06:55:17.805Z"
+  },
+  {
+    "id": "9c22d8b3-dfbe-48ed-8624-c7c7053562d2",
+    "title": "Reading book",
+    "description": "read 30 pages",
+    "priority": "Medium",
+    "dueDate": "2026-12-07",
+    "completed": false,
+    "createdAt": "2026-12-07T06:54:37.343Z"
+  },
+  {
+    "id": "task-2",
+    "title": "Plan this week’s work",
+    "description": "Choose a few clear goals to focus on for the week.",
+    "priority": "Medium",
+    "dueDate": "",
+    "completed": false,
+    "createdAt": "2026-12-07T09:01:00.000Z"
+  },
+  {
+    "id": "task-3",
+    "title": "Set up the workspace",
+    "description": "Organize the project folders and get the starter app running.",
+    "priority": "Low",
+    "dueDate": "",
+    "completed": true,
+    "createdAt": "2026-12-07T09:02:00.000Z",
+    "updatedAt": "2026-12-07T06:49:10.662Z"
+  }
+]
